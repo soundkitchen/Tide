@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Item may look wrong in Finder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finder での表示がずれることがあります"
+          }
+        }
+      }
+    },
     "Last updated" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2532,6 +2543,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」は、Tide が記録できるパッケージの種類の数が上限に達したため、バックアップしません。この Mac にだけ残っています。詳しくは同期アクティビティで確認できます。"
+          }
+        }
+      }
+    },
+    "“%@” is backed up, but Tide couldn’t record its type on this Mac, so it may appear twice or as a folder in Finder. Check that your disk has free space." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」はバックアップしましたが、Tide がこの Mac に種類を記録できなかったため、Finder で 2 つに見えたり、フォルダに見えたりすることがあります。ディスクの空きを確かめてください。"
+          }
+        }
+      }
+    },
+    "“%@” is backed up, but Tide has reached the limit of package types it can record, so it may appear twice or as a folder in Finder. See Sync Activity for details." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」はバックアップしましたが、Tide が記録できるパッケージの種類の数が上限に達したため、Finder で 2 つに見えたり、フォルダに見えたりすることがあります。詳しくは同期アクティビティで確認できます。"
           }
         }
       }

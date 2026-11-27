@@ -385,6 +385,42 @@ final class PersistedPathSetTests: XCTestCase {
         XCTAssertTrue(snapshot.contains("old/sub"))
     }
 
+    func testCopySubtreeReportsWhyItFailed() async throws {
+        // 写しの失敗の理由を呼び出し側へ返す（Issue #175・改名・移動の先の通知）
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let capped = PersistedPathSet(bucket: "b", fileURL: url, epoch: nil, maxEntries: 3)
+        await capped.add("old")
+        await capped.add("old/sub")
+        let nothing = await capped.copySubtree(from: "elsewhere", to: "new")
+        XCTAssertEqual(nothing, .added, "写すものが無ければ .added")
+        let over = await capped.copySubtree(from: "old", to: "new")
+        XCTAssertEqual(over, .full, "上限で 1 件でも落としたら .full")
+        // 写し先に既にある path は上限に数えない（落としていない）
+        let fullURL = tempURL()
+        defer { try? FileManager.default.removeItem(at: fullURL) }
+        let atCap = PersistedPathSet(bucket: "b", fileURL: fullURL, epoch: nil, maxEntries: 2)
+        await atCap.add("x")
+        await atCap.add("y")
+        let again = await atCap.copySubtree(from: "x", to: "y")
+        XCTAssertEqual(again, .added)
+
+        let unsaved = PersistedPathSet(bucket: "b", fileURL: unwritableURL(), epoch: nil)
+        await unsaved.add("old")
+        let failed = await unsaved.copySubtree(from: "old", to: "new")
+        let kept = await unsaved.contains("new")
+        XCTAssertEqual(failed, .notSaved)
+        XCTAssertTrue(kept, "保存に失敗しても写した分はメモリに残す")
+
+        // 保存できない台帳では apply が記録を取り消すので、メモリにだけある記録を写させる
+        let packages = PersistedPathSet(bucket: "b", fileURL: unwritableURL(), epoch: nil)
+        await packages.add("a/X.framework")
+        let ledger = PackageKindLedger(
+            folders: PersistedPathSet(bucket: "b", fileURL: tempURL(), epoch: nil), packages: packages)
+        let ledgerResult = await ledger.copySubtree(from: "a", to: "b")
+        XCTAssertEqual(ledgerResult, .notSaved, "台帳はどちらかの失敗を返す")
+    }
+
     func testLedgerSwitchesKindAndForgetsSubtree() async {
         let ledger = PackageKindLedger(
             folders: PersistedPathSet(bucket: "b", fileURL: tempURL(), epoch: nil),

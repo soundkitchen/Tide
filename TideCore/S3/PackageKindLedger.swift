@@ -44,9 +44,12 @@ public struct PackageKindLedger: Sendable {
     }
 
     /// 移動の前に、配下の記録を新しいパスへ写す（旧パスの記録は残す = 途中で止まっても旧の見え方を保つ）。
-    public func copySubtree(from: String, to: String) async {
-        await folders.copySubtree(from: from, to: to)
-        await packages.copySubtree(from: from, to: to)
+    /// 戻り値は 2 本のうち先に失敗したほうの結果（どちらも写せたら `.added`・Issue #175）。
+    @discardableResult
+    public func copySubtree(from: String, to: String) async -> PersistedPathSet.DurableAddResult {
+        let folderResult = await folders.copySubtree(from: from, to: to)
+        let packageResult = await packages.copySubtree(from: from, to: to)
+        return folderResult != .added ? folderResult : packageResult
     }
 
     /// path 自身と配下の記録を消す（削除・移動の完了）。

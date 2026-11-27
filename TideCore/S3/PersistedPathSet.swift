@@ -208,10 +208,17 @@ public actor PersistedPathSet {
 
     /// subtree の記録を新しいパスへ写す（元も残す）。移動の途中で止まっても、元の記録が失われない
     /// ようにするための `renameSubtree` の前半（パッケージの種類の台帳・Issue #163）。上限は `add` と同じ。
-    public func copySubtree(from: String, to: String) {
+    ///
+    /// 戻り値（Issue #175）: 写すものが無い・すべて写してディスクに保存できたときは `.added`。
+    /// 上限で 1 件でも落としたら `.full`（写せた分は保存する）。保存に失敗したら `.notSaved`
+    /// （写した分はメモリには残す = プロセスが生きている間は効く。`tryAddDurably` と違って取り消さない
+    /// のは、取り消しても呼び出し側は移動を受理するので、メモリに残すほうが見え方のずれが小さいため）。
+    @discardableResult
+    public func copySubtree(from: String, to: String) -> DurableAddResult {
         loadIfNeeded()
         let prefix = from + "/"
         var next = paths
+        var dropped = false
         for p in paths {
             let mapped: String
             if p == from {
@@ -221,16 +228,20 @@ public actor PersistedPathSet {
             } else {
                 continue
             }
-            guard next.count < maxEntries else {
+            guard next.contains(mapped) || next.count < maxEntries else {
                 AppLogger.fileProvider.notice("persisted path set full; new entry dropped (preservation/cleanup guarantee lost for it)")
+                dropped = true
                 break
             }
             next.insert(mapped)
         }
+        var saved = true
         if next != paths {
             paths = next
-            persist()
+            saved = persist()
         }
+        if dropped { return .full }
+        return saved ? .added : .notSaved
     }
 
     /// ファイル実体化に伴う祖先の掃除: `filePath` にファイルが書かれた = 祖先 dir は

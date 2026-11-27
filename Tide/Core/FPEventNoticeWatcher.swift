@@ -10,7 +10,7 @@ import Foundation
 /// - どこまで通知したかの位置（カーソル）は種類で 2 本に分ける（PR #149 レビュー指摘 2）:
 ///   - fileproviderd が再送する種類（作成時の除外・サイズ超過・書込の失敗）: 起動した時点から。起動前の
 ///     分は通知しない（起動直後にまとめて出さない・ユーザ確定）。止まっていた間の分も、再送されたときに知らせる。
-///   - 再送されない種類（改名の除外・競合コピー）: 位置を `ConfigStore.fpNoticeCursor` に保存し、
+///   - 再送されない種類（改名の除外・競合コピー・種類を記録できなかったが受理した書込〈#175〉）: 位置を `ConfigStore.fpNoticeCursor` に保存し、
 ///     アプリが止まっていた間の分も次の起動で知らせる（再送されないので、ここで逃すと二度と出ない）。
 ///     保存が無いとき（初回・factoryReset 後）は起動時刻から始める。
 /// - 再送される種類は、同じアイテムを起動中に 1 回だけ通知する。記録はメモリだけに持つ
@@ -23,7 +23,9 @@ import Foundation
 ///   ユーザ確定）。
 /// - 1 回の確認で多数出るとき（symlink を多く含むフォルダを入れた等）は、バックアップされない出来事・
 ///   失敗が続く出来事それぞれで最初の `individualLimit` 件だけ個別に出し、残りを「ほか N 件」の 1 件に
-///   まとめる（指摘 1）。競合コピーはまとめない（1 件ずつ手で直す必要がある）。
+///   まとめる（指摘 1）。競合コピーはまとめない（1 件ずつ手で直す必要がある）。種類を記録できなかったが
+///   受理した書込（#175）もまとめない（バックアップはできていて「バックアップされない」の組に入らず、
+///   1 回の操作で 1 件しか出ない）。
 ///
 /// 取りこぼしうる場合（どちらも通知が 1 件欠けるだけ・同期には影響しない）:
 /// - 前回読んだあとに 2 回以上ローテーションした（読まないまま 2MB 以上たまった）とき、失われた世代。
@@ -229,6 +231,10 @@ final class FPEventNoticeWatcher {
             // 原因の無い記録（読込で未知の値を外したもの等）は保存の失敗として扱う（Issue #169）
             let cause = record.noticeCause.flatMap(FPEventNoticeCause.init(rawValue:)) ?? .saveFailed
             return .packageKindNotRecorded(path: subject, cause: cause)
+        case .packageKindNotRecordedSynced:
+            // 原因の扱いは packageKindNotRecorded と同じ（Issue #175）
+            let cause = record.noticeCause.flatMap(FPEventNoticeCause.init(rawValue:)) ?? .saveFailed
+            return .packageKindMayLookWrong(path: subject, cause: cause)
         case .unsyncableName, .symbolicLink, .renamedFileExcluded, .renamedFolderExcluded,
              .packageHasUnsyncableItem, .packageTooManyFiles:
             return .notBackedUp(path: subject, reason: notice)

@@ -360,7 +360,8 @@ final class FPEventLogTests: XCTestCase {
         XCTAssertEqual(FPEventNotice.unsyncableName.subject(of: record), "new/name.env")
         XCTAssertEqual(FPEventNotice.renamedFileExcluded.subject(of: record), "new/name.env")
         XCTAssertEqual(FPEventNotice.renamedFolderExcluded.subject(of: record), "new/name.env")
-        for notice in [FPEventNotice.conflictCopyCreated, .fileTooLarge, .writeFailed, .packageKindNotRecorded] {
+        for notice in [FPEventNotice.conflictCopyCreated, .fileTooLarge, .writeFailed, .packageKindNotRecorded,
+                       .packageKindNotRecordedSynced] {
             XCTAssertEqual(notice.subject(of: record), "old/name.txt", "\(notice) は path")
         }
     }
@@ -372,6 +373,8 @@ final class FPEventLogTests: XCTestCase {
         XCTAssertTrue(FPEventNotice.writeFailed.isResentByDaemon)
         // 種類を記録できなかったパッケージの除外も、fileproviderd が送り直す（#169）
         XCTAssertTrue(FPEventNotice.packageKindNotRecorded.isResentByDaemon)
+        // 種類を記録できなかったが受理した書込は、成功として終わるので再送されない（#175）
+        XCTAssertFalse(FPEventNotice.packageKindNotRecordedSynced.isResentByDaemon)
         XCTAssertEqual(FPEventNotice.allCases.filter(\.isCountedFailure), [.writeFailed])
     }
 
