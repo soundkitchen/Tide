@@ -375,7 +375,10 @@ final class PersistedPathSetTests: XCTestCase {
     // MARK: - パッケージの種類の台帳（Issue #163）
 
     func testCopySubtreeKeepsSourceAndRespectsCap() async {
-        let registry = PersistedPathSet(bucket: "b", fileURL: nil, epoch: nil, maxEntries: 3)
+        // 保存先が要る（保存に失敗した写しは取り消す・PR #177 レビュー指摘 1）
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let registry = PersistedPathSet(bucket: "b", fileURL: url, epoch: nil, maxEntries: 3)
         await registry.add("old")
         await registry.add("old/sub")
         await registry.copySubtree(from: "old", to: "new")
@@ -409,14 +412,18 @@ final class PersistedPathSetTests: XCTestCase {
         await unsaved.add("old")
         let failed = await unsaved.copySubtree(from: "old", to: "new")
         let kept = await unsaved.contains("new")
+        let source = await unsaved.contains("old")
         XCTAssertEqual(failed, .notSaved)
-        XCTAssertTrue(kept, "保存に失敗しても写した分はメモリに残す")
+        XCTAssertFalse(kept, "保存に失敗したら写した分を取り消す（後の保存でディスクに載らない）")
+        XCTAssertTrue(source, "元の記録は残す")
 
         // 保存できない台帳では apply が記録を取り消すので、メモリにだけある記録を写させる
         let packages = PersistedPathSet(bucket: "b", fileURL: unwritableURL(), epoch: nil)
         await packages.add("a/X.framework")
+        let foldersURL = tempURL()
+        defer { try? FileManager.default.removeItem(at: foldersURL) }
         let ledger = PackageKindLedger(
-            folders: PersistedPathSet(bucket: "b", fileURL: tempURL(), epoch: nil), packages: packages)
+            folders: PersistedPathSet(bucket: "b", fileURL: foldersURL, epoch: nil), packages: packages)
         let ledgerResult = await ledger.copySubtree(from: "a", to: "b")
         XCTAssertEqual(ledgerResult, .notSaved, "台帳はどちらかの失敗を返す")
     }

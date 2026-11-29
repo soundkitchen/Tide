@@ -22,10 +22,10 @@ import Foundation
 ///   起動後の失敗だけ（成功の記録が出ないまま残った古い失敗で、後日 1 回の失敗から知らせない・PR #160 レビュー指摘 6・
 ///   ユーザ確定）。
 /// - 1 回の確認で多数出るとき（symlink を多く含むフォルダを入れた等）は、バックアップされない出来事・
-///   失敗が続く出来事それぞれで最初の `individualLimit` 件だけ個別に出し、残りを「ほか N 件」の 1 件に
-///   まとめる（指摘 1）。競合コピーはまとめない（1 件ずつ手で直す必要がある）。種類を記録できなかったが
-///   受理した書込（#175）もまとめない（バックアップはできていて「バックアップされない」の組に入らず、
-///   1 回の操作で 1 件しか出ない）。
+///   失敗が続く出来事・見え方がずれうる出来事（種類を記録できなかったが受理した書込・#175。Finder で複数を
+///   まとめて移動すると項目ごとに出る・PR #177 レビュー指摘 2）それぞれで最初の `individualLimit` 件だけ
+///   個別に出し、残りを「ほか N 件」の 1 件にまとめる（指摘 1）。見え方がずれうる出来事はバックアップは
+///   できているので「バックアップされない」の組とは分ける。競合コピーはまとめない（1 件ずつ手で直す必要がある）。
 ///
 /// 取りこぼしうる場合（どちらも通知が 1 件欠けるだけ・同期には影響しない）:
 /// - 前回読んだあとに 2 回以上ローテーションした（読まないまま 2MB 以上たまった）とき、失われた世代。
@@ -249,6 +249,7 @@ final class FPEventNoticeWatcher {
         var result: [NotificationEvent] = []
         var notBackedUp = 0
         var keepsFailing = 0
+        var mayLookWrong = 0
         for event in events {
             switch event {
             case .notBackedUp, .packageKindNotRecorded, .fileTooLarge:
@@ -257,12 +258,16 @@ final class FPEventNoticeWatcher {
             case .writeKeepsFailing:
                 keepsFailing += 1
                 if keepsFailing <= limit { result.append(event) }
+            case .packageKindMayLookWrong:
+                mayLookWrong += 1
+                if mayLookWrong <= limit { result.append(event) }
             default:
                 result.append(event)
             }
         }
         if notBackedUp > limit { result.append(.notBackedUpMore(count: notBackedUp - limit)) }
         if keepsFailing > limit { result.append(.writeKeepsFailingMore(count: keepsFailing - limit)) }
+        if mayLookWrong > limit { result.append(.packageKindMayLookWrongMore(count: mayLookWrong - limit)) }
         return result
     }
 }

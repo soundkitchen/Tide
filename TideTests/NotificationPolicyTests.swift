@@ -63,6 +63,7 @@ final class NotificationPolicyTests: XCTestCase {
             .fileProviderDisabled,
             .writeKeepsFailing(path: "p"),
             .writeKeepsFailingMore(count: 2),
+            .packageKindMayLookWrongMore(count: 2),
         ]
         for e in events {
             let c = NotificationPolicy.content(for: e)
@@ -184,5 +185,16 @@ final class NotificationPolicyTests: XCTestCase {
         XCTAssertEqual(a.identifier, "keepsFailing:more")
         XCTAssertEqual(a.identifier, b.identifier)
         XCTAssertTrue(a.body.contains("7"), a.body)
+    }
+
+    /// 見え方がずれうる出来事のまとめ（#175・PR #177 レビュー指摘 2）: identifier 固定・本文に件数。
+    func testPackageKindMayLookWrongMoreIsFixedIdentifierWithCount() {
+        let a = NotificationPolicy.content(for: .packageKindMayLookWrongMore(count: 4))
+        let b = NotificationPolicy.content(for: .packageKindMayLookWrongMore(count: 8))
+        XCTAssertEqual(a.identifier, "kindMayLookWrong:more")
+        XCTAssertEqual(a.identifier, b.identifier)
+        XCTAssertTrue(a.body.contains("4"), a.body)
+        XCTAssertEqual(
+            a.title, NotificationPolicy.content(for: .packageKindMayLookWrong(path: "x", cause: .ledgerFull)).title)
     }
 }

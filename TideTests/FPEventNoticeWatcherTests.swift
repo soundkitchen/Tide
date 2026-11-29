@@ -307,7 +307,7 @@ final class FPEventNoticeWatcherTests: XCTestCase {
     }
 
     /// まとめは組ごと: バックアップされない出来事（サイズ超過を含む）と失敗が続く出来事を別々に数え、
-    /// 競合コピーと、種類を記録できなかったが受理した書込（#175・バックアップはできている）はまとめない。
+    /// 見え方がずれうる出来事（#175・バックアップはできている）は別の組で数え、競合コピーはまとめない。
     func testBatchedGroupsByKindAndNeverBatchesConflicts() {
         let notBackedUp: [NotificationEvent] =
             (1...3).map { .notBackedUp(path: "l\($0)", reason: .symbolicLink) }
@@ -318,8 +318,9 @@ final class FPEventNoticeWatcherTests: XCTestCase {
             (1...4).map { .packageKindMayLookWrong(path: "k\($0).framework", cause: .ledgerFull) }
         XCTAssertEqual(
             FPEventNoticeWatcher.batched(notBackedUp + failing + conflicts + mayLookWrong, limit: 3),
-            Array(notBackedUp.prefix(3)) + Array(failing.prefix(3)) + conflicts + mayLookWrong
-                + [.notBackedUpMore(count: 2), .writeKeepsFailingMore(count: 2)])
+            Array(notBackedUp.prefix(3)) + Array(failing.prefix(3)) + conflicts + Array(mayLookWrong.prefix(3))
+                + [.notBackedUpMore(count: 2), .writeKeepsFailingMore(count: 2),
+                   .packageKindMayLookWrongMore(count: 1)])
     }
 
     // MARK: - checkOnce（差分読み・起動時刻・改名カーソルの保存）

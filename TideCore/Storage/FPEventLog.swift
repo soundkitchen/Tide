@@ -16,8 +16,9 @@ public struct FPEventRecord: Codable, Sendable, Equatable {
     /// ユーザへ OS 通知で知らせる出来事なら、その種類（`FPEventNotice.rawValue`・Issue #147）。
     /// 通知しないイベントと #147 より前のレコードは nil（キー自体が無い行もそのまま読める）。
     public var notice: String?
-    /// 通知の本文を原因で出し分ける種類（`packageKindNotRecorded`）の原因（`FPEventNoticeCause.rawValue`・
-    /// Issue #169）。それ以外の種類と #169 より前のレコードは nil（キー自体が無い行もそのまま読める）。
+    /// 通知の本文を原因で出し分ける種類（`packageKindNotRecorded`〈Issue #169〉・`packageKindNotRecordedSynced`
+    /// 〈Issue #175〉）の原因（`FPEventNoticeCause.rawValue`）。それ以外の種類と #169 より前のレコードは nil
+    /// （キー自体が無い行もそのまま読める）。
     public var noticeCause: String?
 
     public init(

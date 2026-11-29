@@ -2624,6 +2624,17 @@
         }
       }
     },
+    "%lld more items may look wrong in Finder." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほか %lld 件の項目も、Finder での表示がずれることがあります。"
+          }
+        }
+      }
+    },
     "%lld more files keep failing to sync." : {
       "extractionState" : "manual",
       "localizations" : {

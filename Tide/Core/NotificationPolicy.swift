@@ -28,6 +28,9 @@ enum NotificationEvent: Equatable, Sendable {
     /// 競合コピー・改名や移動の先・パッケージの名前のフォルダの作成）。Finder で 2 つに見えたり、
     /// フォルダに見えたりすることがある。原因で本文の結びを出し分ける（#169 と同じ）。
     case packageKindMayLookWrong(path: String, cause: FPEventNoticeCause)
+    /// `packageKindMayLookWrong` が 1 回の確認で多数出るときに、個別に出した残りの件数をまとめる 1 件
+    /// （Issue #175・PR #177 レビュー指摘 2）。
+    case packageKindMayLookWrongMore(count: Int)
     /// `notBackedUp` が 1 回の確認で多数出るとき（symlink を多く含むフォルダを入れた等）に、
     /// 個別に出した残りの件数をまとめる 1 件（Issue #147・PR #149 レビュー指摘 1）。
     case notBackedUpMore(count: Int)
@@ -156,6 +159,13 @@ enum NotificationPolicy {
                 identifier: "kindMayLookWrong:\(path)",
                 title: String(localized: "Item may look wrong in Finder"),
                 body: body
+            )
+        case let .packageKindMayLookWrongMore(count):
+            // identifier は固定 = 次のまとめが来たら置き換える（notBackedUpMore と同じ）
+            return NotificationContent(
+                identifier: "kindMayLookWrong:more",
+                title: String(localized: "Item may look wrong in Finder"),
+                body: String(localized: "\(count) more items may look wrong in Finder.")
             )
         case let .notBackedUpMore(count):
             // identifier は固定 = 次のまとめが来たら置き換える（まとめ通知が積み上がらない）

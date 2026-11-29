@@ -210,9 +210,10 @@ public actor PersistedPathSet {
     /// ようにするための `renameSubtree` の前半（パッケージの種類の台帳・Issue #163）。上限は `add` と同じ。
     ///
     /// 戻り値（Issue #175）: 写すものが無い・すべて写してディスクに保存できたときは `.added`。
-    /// 上限で 1 件でも落としたら `.full`（写せた分は保存する）。保存に失敗したら `.notSaved`
-    /// （写した分はメモリには残す = プロセスが生きている間は効く。`tryAddDurably` と違って取り消さない
-    /// のは、取り消しても呼び出し側は移動を受理するので、メモリに残すほうが見え方のずれが小さいため）。
+    /// 上限で 1 件でも落としたら `.full`（写せた分は保存する）。保存に失敗したら `.notSaved` で、
+    /// 写した分をメモリからも取り消す（`tryAddDurably` と同じ。メモリに残すと、同じ処理の後の保存
+    /// 〈旧パスの記録を消す等〉が集合ごと書き直して記録がディスクに載り、「記録できなかった」の
+    /// 通知と食い違う・PR #177 レビュー指摘 1）。
     @discardableResult
     public func copySubtree(from: String, to: String) -> DurableAddResult {
         loadIfNeeded()
@@ -237,8 +238,10 @@ public actor PersistedPathSet {
         }
         var saved = true
         if next != paths {
+            let previous = paths
             paths = next
             saved = persist()
+            if !saved { paths = previous }
         }
         if dropped { return .full }
         return saved ? .added : .notSaved
