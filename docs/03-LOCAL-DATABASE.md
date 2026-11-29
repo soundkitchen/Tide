@@ -34,7 +34,7 @@ App Group の Caches（`~/Library/Group Containers/G5G54TCH8W.org.izukawa.Tide/L
 
 | 実体 | 型 | 役割 |
 |---|---|---|
-| `fp-events-ext.jsonl`（+ `.1`） | `FPEventLog`（追記型 JSONL） | Sync Activity のソース（#83）と、「ファイルが未バックアップ」の OS 通知のソース（#147 = 拡張が印 `notice` を付けたレコードを、アプリの `FPEventNoticeWatcher` が 拡張の追記の Darwin 通知〈保険で 60 秒ごと〉を受けて前回読んだ位置から先の新着だけを読み〈`readNew` = inode + バイト位置・#148〉、再送される種類〈作成時の除外・サイズ超過・書込の失敗〉は起動後の新着を、再送されない種類〈改名の除外・競合コピー〉は保存した位置〈`fpNoticeCursor`〉より後を通知する。書込の失敗は同じパスで 5 回続いたら知らせる = #148）。30 日刈りではなく**サイズ上限 2MiB × 2 世代ローテーション** |
+| `fp-events-ext.jsonl`（+ `.1`） | `FPEventLog`（追記型 JSONL） | Sync Activity のソース（#83）と、「ファイルが未バックアップ」の OS 通知のソース（#147 = 拡張が印 `notice` を付けたレコードを、アプリの `FPEventNoticeWatcher` が 拡張の追記の Darwin 通知〈保険で 60 秒ごと〉を受けて前回読んだ位置から先の新着だけを読み〈`readNew` = inode + バイト位置・#148〉、再送される種類〈作成時の除外・サイズ超過・書込の失敗〉は起動後の新着を、再送されない種類〈改名の除外・競合コピー・種類を記録できなかったが受理した書込 = `packageKindNotRecordedSynced`・#175〉は保存した位置〈`fpNoticeCursor`〉より後を通知する。書込の失敗は同じパスで 5 回続いたら知らせる = #148）。30 日刈りではなく**サイズ上限 2MiB × 2 世代ローテーション** |
 | `fileprovider-materialized.json` | `PersistedPathSet` | 実体化バッジの「報告済み」レジストリ（#65・上限 100,000〈#141〉） |
 | `fileprovider-virtual-dirs.json` | `PersistedPathSet` | 空フォルダのローカル仮想受理の温存（Phase 5-3。未使用なら未作成） |
 | `fileprovider-exclusion-cleanups.json` | `PersistedPathSet` | 除外後始末の予約（Phase 5-4。未使用なら未作成） |
@@ -43,7 +43,7 @@ App Group の Caches（`~/Library/Group Containers/G5G54TCH8W.org.izukawa.Tide/L
 | `fileprovider-package-kind-folders.json` | `PersistedPathSet`（`PackageKindLedger`） | 名前はパッケージだが、システムがフォルダとして持っているパス（#163。失っても名前で畳むだけで S3 の中身は変わらない。未使用なら未作成） |
 | `fileprovider-package-kind-packages.json` | `PersistedPathSet`（`PackageKindLedger`） | 名前はパッケージでないが、システムがパッケージとして持っているパス（#163。失い方は上と同じ。未使用なら未作成） |
 | `fileprovider-manifest-log.json` | `ManifestGenerationLog` | マニフェスト世代ログ（`enumerateChanges` の anchor 解決。書き手 = 拡張の `ManifestGenerationCache` アクター） |
-| group defaults | `ConfigStore`（`TideAppGroup.sharedDefaults()`） | 設定（bucket / region / deviceId / setupCompleted / syncMode〈外部ツール契約キー〉/ fileProviderDomainEpoch / fpNoticeCursor〈再送されない出来事（改名による除外・競合コピー）の通知をどこまで済ませたか・#147 / #148。キー文字列は #147 のまま〉） |
+| group defaults | `ConfigStore`（`TideAppGroup.sharedDefaults()`） | 設定（bucket / region / deviceId / setupCompleted / syncMode〈外部ツール契約キー〉/ fileProviderDomainEpoch / fpNoticeCursor〈再送されない出来事（改名による除外・競合コピー・種類を記録できなかったが受理した書込〈#175〉）の通知をどこまで済ませたか・#147 / #148。キー文字列は #147 のまま〉） |
 | Data Protection Keychain | `KeychainStore` | AWS 認証情報 |
 
 `PersistedPathSet` 7 本（materialized / virtual-dirs / exclusion-cleanups / dir-exclusion-holds / dir-cleanup-freezes / package-kind-folders / package-kind-packages）はドメイン epoch（`fileProviderDomainEpoch`）を構築時 capture し、
