@@ -179,6 +179,25 @@ final class FPEventNoticeWatcherTests: XCTestCase {
         ])
     }
 
+    /// 種類を記録できなかったが受理した書込（#175）: 再送されないので保存した位置から知らせ（止まっていた
+    /// 間の分も出す）、原因を運ぶ。原因の無い記録は保存の失敗として扱う。
+    func testPackageKindNotRecordedSyncedUsesSavedCursor() {
+        var state = FPEventNoticeWatcher.State()
+        let result = FPEventNoticeWatcher.notices(
+            in: [
+                record(90, path: "old.framework", notice: .packageKindNotRecordedSynced, eventType: .error),
+                record(110, path: "b/A.framework", notice: .packageKindNotRecordedSynced, eventType: .error,
+                       noticeCause: FPEventNoticeCause.ledgerFull.rawValue),
+                record(120, path: "c/B.xcodeproj", notice: .packageKindNotRecordedSynced, eventType: .error),
+            ],
+            after: cursors(200, 100), state: &state)
+        XCTAssertEqual(result.events, [
+            .packageKindMayLookWrong(path: "b/A.framework", cause: .ledgerFull),
+            .packageKindMayLookWrong(path: "c/B.xcodeproj", cause: .saveFailed),
+        ])
+        XCTAssertTrue(state.notified.isEmpty, "再送されない種類は通知済みに積まない")
+    }
+
     /// 種類を記録できなかったパッケージも、一度上がったら、同じ起動中にまた記録に失敗したときにもう一度
     /// 知らせる（PR #174 レビュー指摘 1）。
     func testSuccessAllowsPackageKindNotRecordedAgain() {
@@ -288,17 +307,20 @@ final class FPEventNoticeWatcherTests: XCTestCase {
     }
 
     /// まとめは組ごと: バックアップされない出来事（サイズ超過を含む）と失敗が続く出来事を別々に数え、
-    /// 競合コピーはまとめない。
+    /// 見え方がずれうる出来事（#175・バックアップはできている）は別の組で数え、競合コピーはまとめない。
     func testBatchedGroupsByKindAndNeverBatchesConflicts() {
         let notBackedUp: [NotificationEvent] =
             (1...3).map { .notBackedUp(path: "l\($0)", reason: .symbolicLink) }
             + [.packageKindNotRecorded(path: "A.framework", cause: .ledgerFull), .fileTooLarge(path: "big")]
         let failing: [NotificationEvent] = (1...5).map { .writeKeepsFailing(path: "f\($0)") }
         let conflicts: [NotificationEvent] = (1...4).map { .conflictCopyCreated(path: "c\($0)", localCopyPath: "") }
+        let mayLookWrong: [NotificationEvent] =
+            (1...4).map { .packageKindMayLookWrong(path: "k\($0).framework", cause: .ledgerFull) }
         XCTAssertEqual(
-            FPEventNoticeWatcher.batched(notBackedUp + failing + conflicts, limit: 3),
-            Array(notBackedUp.prefix(3)) + Array(failing.prefix(3)) + conflicts
-                + [.notBackedUpMore(count: 2), .writeKeepsFailingMore(count: 2)])
+            FPEventNoticeWatcher.batched(notBackedUp + failing + conflicts + mayLookWrong, limit: 3),
+            Array(notBackedUp.prefix(3)) + Array(failing.prefix(3)) + conflicts + Array(mayLookWrong.prefix(3))
+                + [.notBackedUpMore(count: 2), .writeKeepsFailingMore(count: 2),
+                   .packageKindMayLookWrongMore(count: 1)])
     }
 
     // MARK: - checkOnce（差分読み・起動時刻・改名カーソルの保存）

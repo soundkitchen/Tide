@@ -16,8 +16,9 @@ public struct FPEventRecord: Codable, Sendable, Equatable {
     /// ユーザへ OS 通知で知らせる出来事なら、その種類（`FPEventNotice.rawValue`・Issue #147）。
     /// 通知しないイベントと #147 より前のレコードは nil（キー自体が無い行もそのまま読める）。
     public var notice: String?
-    /// 通知の本文を原因で出し分ける種類（`packageKindNotRecorded`）の原因（`FPEventNoticeCause.rawValue`・
-    /// Issue #169）。それ以外の種類と #169 より前のレコードは nil（キー自体が無い行もそのまま読める）。
+    /// 通知の本文を原因で出し分ける種類（`packageKindNotRecorded`〈Issue #169〉・`packageKindNotRecordedSynced`
+    /// 〈Issue #175〉）の原因（`FPEventNoticeCause.rawValue`）。それ以外の種類と #169 より前のレコードは nil
+    /// （キー自体が無い行もそのまま読める）。
     public var noticeCause: String?
 
     public init(
@@ -65,6 +66,10 @@ public enum FPEventNotice: String, Sendable, CaseIterable {
     /// 名前で判定できないパッケージ（`.framework` など）の種類を台帳に記録できず、パッケージごと
     /// 除外した（#163 / #169）。原因（台帳の上限 / 保存の失敗）は `FPEventRecord.noticeCause` に入れる
     case packageKindNotRecorded
+    /// パッケージの種類を台帳に記録できなかったが、書込は受理した（#175）。競合コピーのパッケージ・
+    /// 改名や移動の先・パッケージの名前のフォルダの作成。S3 の中身は正しく、ずれるのは Finder の
+    /// 見え方だけ（2 つに見える・フォルダに見える）。原因は `FPEventRecord.noticeCause` に入れる
+    case packageKindNotRecordedSynced
     /// 他の端末の変更とぶつかり、この Mac の編集を競合コピーへ退避した（#148・手で直す必要がある）
     case conflictCopyCreated
     /// アップロードのサイズ上限（設定）を超えていて、上げられなかった（#148）
@@ -78,13 +83,13 @@ public enum FPEventNotice: String, Sendable, CaseIterable {
     /// アプリ側で同じアイテムを 1 回だけ通知する。改名の除外は後片付けの deleteItem で終わり、
     /// 再送されない。
     /// サイズ超過・書込の失敗は、fileproviderd がエラーを一時的なものとして再試行するので再送される。
-    /// 競合コピーは書込が成功として終わるので再送されない。
+    /// 競合コピー・種類を記録できなかったが受理した書込（#175）は、書込が成功として終わるので再送されない。
     public var isResentByDaemon: Bool {
         switch self {
         case .unsyncableName, .symbolicLink, .packageHasUnsyncableItem, .packageTooManyFiles,
              .packageKindNotRecorded, .fileTooLarge, .writeFailed:
             return true
-        case .renamedFileExcluded, .renamedFolderExcluded, .conflictCopyCreated:
+        case .renamedFileExcluded, .renamedFolderExcluded, .conflictCopyCreated, .packageKindNotRecordedSynced:
             return false
         }
     }
@@ -98,7 +103,7 @@ public enum FPEventNotice: String, Sendable, CaseIterable {
     public func subject(of record: FPEventRecord) -> String? {
         switch self {
         case .symbolicLink, .packageHasUnsyncableItem, .packageTooManyFiles, .packageKindNotRecorded,
-             .conflictCopyCreated, .fileTooLarge, .writeFailed:
+             .packageKindNotRecordedSynced, .conflictCopyCreated, .fileTooLarge, .writeFailed:
             return record.path
         case .unsyncableName, .renamedFileExcluded, .renamedFolderExcluded: return record.details
         }
@@ -122,7 +127,8 @@ public enum FPEventNotice: String, Sendable, CaseIterable {
     }
 }
 
-/// 通知の本文を出し分けるための原因（Issue #169）。`packageKindNotRecorded` に付ける。
+/// 通知の本文を出し分けるための原因（Issue #169）。`packageKindNotRecorded` /
+/// `packageKindNotRecordedSynced`（#175）に付ける。
 public enum FPEventNoticeCause: String, Sendable, CaseIterable {
     /// 台帳が上限（`PersistedPathSet.maxEntries`）に達していた
     case ledgerFull
@@ -135,6 +141,14 @@ public enum FPEventNoticeCause: String, Sendable, CaseIterable {
         case .added: return nil
         case .full: return .ledgerFull
         case .notSaved: return .saveFailed
+        }
+    }
+
+    /// イベントログの `details` に入れる説明（英語の生文字列・Sync Activity で見る）。
+    public var logDetail: String {
+        switch self {
+        case .ledgerFull: "package kind could not be recorded: ledger is full"
+        case .saveFailed: "package kind could not be recorded: could not save to disk"
         }
     }
 }

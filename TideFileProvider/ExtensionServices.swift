@@ -106,15 +106,22 @@ struct ExtensionServices: Sendable {
 
     /// 移動の前に台帳を新しいパスへ写す（Issue #163）。システムが持っている種類は移動で変わらないので、
     /// 新しい名前の判定と食い違えば記録する（`.xcodeproj` の `d:` の改名や、フォルダを `.key` へ改名した場合）。
-    func beginPackageKindMove(from: String, to: String, systemIsPackage: Bool) async {
-        await packageKinds.copySubtree(from: from, to: to)
+    ///
+    /// 戻り値は記録できなかった原因（配下の記録の写し・新しいパスの記録のどちらか。できたら nil・Issue #175）。
+    /// 失敗しても移動は受理する（S3 の中身は正しく、ずれるのは見え方だけ。止めると fileproviderd が再試行を
+    /// 続け、上限が原因なら終わらない）。呼び出し側は移動が成功したあとに `notePackageKindNotRecorded` で残す。
+    func beginPackageKindMove(
+        from: String, to: String, systemIsPackage: Bool
+    ) async -> FPEventNoticeCause? {
+        let copied = await packageKinds.copySubtree(from: from, to: to)
         let name = (to as NSString).lastPathComponent
-        await packageKinds.apply(
+        let applied = await packageKinds.apply(
             FileProviderWritePolicy.packageKindAction(
                 systemIsPackage: systemIsPackage,
                 nameIsPackage: PackageClassifier.active.isPackage(name: name), node: nil),
             path: to)
         await cache.refreshPackageOverrides()
+        return FPEventNoticeCause.forFailedAdd(copied) ?? FPEventNoticeCause.forFailedAdd(applied)
     }
 
     /// 移動の完了（旧パスの記録を消す）・削除（Issue #163）。
@@ -125,12 +132,27 @@ struct ExtensionServices: Sendable {
 
     /// 返却する競合コピーのパッケージ（`k:`）の種類を揃える（Issue #163）。コピーの名前は書込の中で
     /// 決まるので書いた後になる（返却はこのあとなので、システムが受け取る前に揃う）。
-    func recordReturnedPackageCopy(at copyPath: String) async {
+    /// 戻り値は記録できなかった原因（できたら nil・Issue #175）。S3 に書いた後なので除外はできない。
+    func recordReturnedPackageCopy(at copyPath: String) async -> FPEventNoticeCause? {
         let name = (copyPath as NSString).lastPathComponent
-        await applyPackageKind(
+        let result = await applyPackageKind(
             FileProviderWritePolicy.packageKindAction(
                 systemIsPackage: true, nameIsPackage: PackageClassifier.active.isPackage(name: name), node: nil),
             path: copyPath)
+        return FPEventNoticeCause.forFailedAdd(result)
+    }
+
+    /// 種類を台帳に記録できなかったが、書込は受理したことを残す（Issue #175）。イベントログに残し、
+    /// アプリが「Finder での表示がずれることがある」と通知する（`packageKindNotRecordedSynced`）。
+    /// `operation` はログの見出し（`createItem(dir)` など）。
+    func notePackageKindNotRecorded(
+        at path: String, cause: FPEventNoticeCause?, operation: String
+    ) async {
+        guard let cause else { return }
+        AppLogger.fileProvider.error("\(operation, privacy: .public): package kind not recorded (\(cause.rawValue, privacy: .public)) (synced; may look wrong in Finder): \(path, privacy: .private)")
+        await events.append(
+            type: .error, path: path, message: "Package type not recorded (synced; may look wrong in Finder)",
+            details: cause.logDetail, notice: .packageKindNotRecordedSynced, noticeCause: cause)
     }
 
     /// Finder へ伝え済みの実体化済みファイル（Issue #138）= 報告済み + 返却 item で伝えた分。

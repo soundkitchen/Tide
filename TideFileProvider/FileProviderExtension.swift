@@ -592,6 +592,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                             type: .info, path: path, message: "Folder template with package name",
                             details: "contentType: \(contentTypeID)")
                     }
+                    // 記録できなくてもフォルダは受理する（中身はまだ無い・Issue #175）。見え方がずれうることを残す
+                    await services.notePackageKindNotRecorded(
+                        at: path, cause: FPEventNoticeCause.forFailedAdd(recorded), operation: "createItem(dir)")
                 }
                 // レジストリ登録 = item(for:) / enumerator の合成 dir 温存の根拠（M5 Phase 5-4）
                 await services.virtualDirs.add(path)
@@ -743,13 +746,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                     // 原因で通知の本文を出し分ける（Issue #169）。中身の問題ではないので
                     // `packageHasUnsyncableItem`（リンクや同期できない項目）は使わない。
                     AppLogger.fileProvider.error("createItem(package): package kind not recorded (\(cause.rawValue, privacy: .public)) (kept local): \(path, privacy: .private)")
-                    let detail = switch cause {
-                    case .ledgerFull: "package kind could not be recorded: ledger is full"
-                    case .saveFailed: "package kind could not be recorded: could not save to disk"
-                    }
                     await services.events.append(
                         type: .error, path: path, message: "Excluded package from sync (kept local)",
-                        details: detail, notice: .packageKindNotRecorded, noticeCause: cause)
+                        details: cause.logDetail, notice: .packageKindNotRecorded, noticeCause: cause)
                     completion.value(nil, [], false, NSFileProviderError(.excludedFromSync))
                     return
                 }
@@ -774,7 +773,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                         details: copyPath,
                         notice: .conflictCopyCreated)
                     await services.virtualDirs.removeAncestors(of: path)
-                    await services.recordReturnedPackageCopy(at: copyPath)
+                    // 記録できなくても S3 には書いた後なので除外できない = 残して知らせるだけ（Issue #175）
+                    let kindCause = await services.recordReturnedPackageCopy(at: copyPath)
+                    await services.notePackageKindNotRecorded(
+                        at: copyPath, cause: kindCause, operation: "createItem(package conflict copy)")
                     let materialized = await services.returnedMaterializedFlag(for: copyPath)
                     completion.value(FileProviderItem(node: copyNode, materialized: materialized), [], false, nil)
                 case .excluded(let reason):
@@ -1535,7 +1537,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                     }
                     // 種類の台帳（Issue #163）も S3 を書く前に新しいパスへ写す。システムの持つ `d:` は移動で
                     // 変わらないので、配下の記録と、新しい名前の判定との食い違いをここで揃える。
-                    await services.beginPackageKindMove(from: oldPath, to: newPath, systemIsPackage: false)
+                    // 記録できなくても移動は受理し、成功したあとに残す（Issue #175）
+                    let kindCause = await services.beginPackageKindMove(
+                        from: oldPath, to: newPath, systemIsPackage: false)
                     guard !children.isEmpty else {
                         // 仮想フォルダ（マニフェスト非表現）の改名 = ローカル受理のみで成立
                         //（5-3 の空フォルダ姿勢を継承。id は新 path で振り直し = rebind）。
@@ -1544,6 +1548,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                         await services.virtualDirs.renameSubtree(from: oldPath, to: newPath)
                         await services.virtualDirs.add(newPath)
                         await services.forgetPackageKinds(at: oldPath)
+                        await services.notePackageKindNotRecorded(
+                            at: newPath, cause: kindCause, operation: "modifyItem(move dir)")
                         // 日時を付けて返す（Issue #144: nil は 1970 になる）
                         completion.value(
                             FileProviderItem(node: .directory(path: newPath, mtime: virtualDirMtime)),
@@ -1569,6 +1575,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                         await services.events.append(
                             type: .move, path: oldPath,
                             message: "Moved → \(newPath) (\(descendants.count) files)")
+                        await services.notePackageKindNotRecorded(
+                            at: newPath, cause: kindCause, operation: "modifyItem(move dir)")
                         // 実体化バッジ（Issue #65）: move は内容を動かさないので実体化状態は不変。
                         // 返却 dir のチェックは旧 path（移動前ツリー）の集計を引き継ぎ、報告済み
                         // レジストリは subtree ごと新 path へ追従させる（追従しないと移動直後の
@@ -1757,9 +1765,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         let destinationFree = current.tree.node(at: newPath) == nil
 
         if let contents {
-            // 種類の台帳（Issue #163）: S3 を書く前に新しいパスへ写す
+            // 種類の台帳（Issue #163）: S3 を書く前に新しいパスへ写す。記録できなくても移動は受理し、
+            // 成功したあとに残す（Issue #175）
+            var kindCause: FPEventNoticeCause?
             if destinationFree {
-                await services.beginPackageKindMove(from: oldPath, to: newPath, systemIsPackage: true)
+                kindCause = await services.beginPackageKindMove(from: oldPath, to: newPath, systemIsPackage: true)
             }
             let written: ManifestTree.Node
             switch try await services.writer.writePackage(path: newPath, contentsURL: contents, baseDigest: nil) {
@@ -1805,6 +1815,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                 message: keptSource
                     ? "Moved → \(newPath) (with changes; original kept: changed on another device)"
                     : "Moved → \(newPath) (with changes)")
+            await services.notePackageKindNotRecorded(
+                at: newPath, cause: kindCause, operation: "modifyItem(move package)")
             await services.followMaterializedFileMove(from: oldPath, to: newPath)
             let materialized = await services.returnedMaterializedFlag(for: newPath)
             completion.value(FileProviderItem(node: written, materialized: materialized), [], false, nil)
@@ -1818,8 +1830,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         let descendants = members.map {
             (from: oldPath + "/" + $0.key, to: newPath + "/" + $0.key, entry: $0.value)
         }
-        // 種類の台帳（Issue #163）: S3 を書く前に新しいパスへ写す
-        await services.beginPackageKindMove(from: oldPath, to: newPath, systemIsPackage: true)
+        // 種類の台帳（Issue #163）: S3 を書く前に新しいパスへ写す。記録できなくても移動は受理し、
+        // 成功したあとに残す（Issue #175）
+        let kindCause = await services.beginPackageKindMove(from: oldPath, to: newPath, systemIsPackage: true)
         let moveOutcome = try await services.writer.moveDirectory(descendants: descendants)
         switch moveOutcome {
         case .moved, .movedKeepingSource:
@@ -1828,6 +1841,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             }
             await services.events.append(
                 type: .move, path: oldPath, message: "Moved → \(newPath)")
+            await services.notePackageKindNotRecorded(
+                at: newPath, cause: kindCause, operation: "modifyItem(move package)")
             // 実体化状態は旧 path を引き継ぐ（ファイルの move と同じ）
             await services.followMaterializedFileMove(from: oldPath, to: newPath)
             completion.value(

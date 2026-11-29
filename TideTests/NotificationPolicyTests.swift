@@ -63,6 +63,7 @@ final class NotificationPolicyTests: XCTestCase {
             .fileProviderDisabled,
             .writeKeepsFailing(path: "p"),
             .writeKeepsFailingMore(count: 2),
+            .packageKindMayLookWrongMore(count: 2),
         ]
         for e in events {
             let c = NotificationPolicy.content(for: e)
@@ -133,6 +134,32 @@ final class NotificationPolicyTests: XCTestCase {
             unsaved)
     }
 
+    /// 種類を記録できなかったが受理した書込（#175）: バックアップはできているので「バックアップしません」の
+    /// 題・文面にしない。原因で本文を出し分け、識別子は原因によらず同じ。
+    func testPackageKindMayLookWrongBodyDependsOnCause() {
+        let full = NotificationPolicy.content(
+            for: .packageKindMayLookWrong(path: "dev/Foo.framework", cause: .ledgerFull))
+        let unsaved = NotificationPolicy.content(
+            for: .packageKindMayLookWrong(path: "dev/Foo.framework", cause: .saveFailed))
+        let notBackedUp = NotificationPolicy.content(
+            for: .packageKindNotRecorded(path: "dev/Foo.framework", cause: .ledgerFull))
+        for c in [full, unsaved] {
+            XCTAssertFalse(c.title.isEmpty)
+            XCTAssertNotEqual(c.title, notBackedUp.title)
+            XCTAssertTrue(c.body.contains("Foo.framework"), "body should mention the name: \(c.body)")
+            XCTAssertFalse(c.body.contains("dev/"), "body should not contain the full path: \(c.body)")
+        }
+        XCTAssertNotEqual(full.body, unsaved.body)
+        XCTAssertEqual(full.identifier, "kindMayLookWrong:dev/Foo.framework")
+        XCTAssertEqual(full.identifier, unsaved.identifier)
+        XCTAssertNotEqual(full.identifier, notBackedUp.identifier)
+        // 原因の分からない経路（notBackedUp の reason）は保存の失敗の文面に倒す
+        XCTAssertEqual(
+            NotificationPolicy.content(
+                for: .notBackedUp(path: "dev/Foo.framework", reason: .packageKindNotRecordedSynced)),
+            unsaved)
+    }
+
     /// まとめの通知は identifier 固定（次のまとめで置き換える）で、本文に件数を含む。
     func testNotBackedUpMoreIsFixedIdentifierWithCount() {
         let a = NotificationPolicy.content(for: .notBackedUpMore(count: 7))
@@ -158,5 +185,16 @@ final class NotificationPolicyTests: XCTestCase {
         XCTAssertEqual(a.identifier, "keepsFailing:more")
         XCTAssertEqual(a.identifier, b.identifier)
         XCTAssertTrue(a.body.contains("7"), a.body)
+    }
+
+    /// 見え方がずれうる出来事のまとめ（#175・PR #177 レビュー指摘 2）: identifier 固定・本文に件数。
+    func testPackageKindMayLookWrongMoreIsFixedIdentifierWithCount() {
+        let a = NotificationPolicy.content(for: .packageKindMayLookWrongMore(count: 4))
+        let b = NotificationPolicy.content(for: .packageKindMayLookWrongMore(count: 8))
+        XCTAssertEqual(a.identifier, "kindMayLookWrong:more")
+        XCTAssertEqual(a.identifier, b.identifier)
+        XCTAssertTrue(a.body.contains("4"), a.body)
+        XCTAssertEqual(
+            a.title, NotificationPolicy.content(for: .packageKindMayLookWrong(path: "x", cause: .ledgerFull)).title)
     }
 }
