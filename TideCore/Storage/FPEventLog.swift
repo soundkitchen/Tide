@@ -97,6 +97,15 @@ public enum FPEventNotice: String, Sendable, CaseIterable {
         }
     }
 
+    /// 同じアイテムを 1 回にまとめて知らせる種類か。再送される種類と、サイズ超過（#178）。
+    /// サイズ超過は再送されないが、fileproviderd はファイルが変わるたびに送り直す（`.cannotSynchronize`
+    /// の規約）ので、頻繁に更新される大きなファイル（VM のディスクイメージ・DB）では更新の回数だけ
+    /// 記録される（PR #179 レビュー指摘 2）。そのパスの成功の記録か、上限を上げたとき
+    /// （`FPEventNoticeWatcher.forgetFileTooLargeNotices`）にまとめを外す。
+    public var isNotifiedOncePerItem: Bool {
+        isResentByDaemon || self == .fileTooLarge
+    }
+
     /// 1 回では知らせず、同じパスで続いた回数を数える種類か（#148）。
     public var isCountedFailure: Bool {
         self == .writeFailed

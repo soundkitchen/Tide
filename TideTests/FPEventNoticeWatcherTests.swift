@@ -148,19 +148,41 @@ final class FPEventNoticeWatcherTests: XCTestCase {
     }
 
     /// サイズ超過は再送されない種類（#178 = 拡張が `.cannotSynchronize` で返す）= 保存した位置から
-    /// 知らせ、アプリが止まっていた間の分も出す。送り直し（ファイルの変更・上限を上げた）でまた超えた
-    /// ときは、その都度知らせる。
-    func testFileTooLargeUsesSavedCursor() {
+    /// 知らせ、アプリが止まっていた間の分も出す。ファイルが変わるたびに送り直されて記録が増えるので、
+    /// 同じファイルは 1 回にまとめる（PR #179 レビュー指摘 2）。
+    func testFileTooLargeUsesSavedCursorAndIsNotifiedOncePerFile() {
         var state = FPEventNoticeWatcher.State()
         let result = FPEventNoticeWatcher.notices(
             in: [
                 record(40, path: "old.mov", notice: .fileTooLarge, eventType: .error),
                 record(50, path: "big.mov", notice: .fileTooLarge, eventType: .error),
                 record(110, path: "big.mov", notice: .fileTooLarge, eventType: .error),
+                record(120, path: "vm.img", notice: .fileTooLarge, eventType: .error),
+                record(130, path: "vm.img", notice: .fileTooLarge, eventType: .error),
             ],
             after: cursors(100, 45), state: &state)
-        XCTAssertEqual(result.events, [.fileTooLarge(path: "big.mov"), .fileTooLarge(path: "big.mov")])
-        XCTAssertTrue(state.notified.isEmpty, "再送されない種類は通知済みに積まない")
+        XCTAssertEqual(result.events, [.fileTooLarge(path: "big.mov"), .fileTooLarge(path: "vm.img")])
+    }
+
+    /// 上限を上げたら、サイズ超過のまとめを外す = 上げてもまだ超えていれば、送り直しの拒否でもう一度知らせる。
+    /// ほかの種類の通知済みは外さない。
+    func testRaisingLimitAllowsFileTooLargeAgain() {
+        var state = FPEventNoticeWatcher.State()
+        let first = FPEventNoticeWatcher.notices(
+            in: [
+                record(110, path: "big.mov", notice: .fileTooLarge, eventType: .error),
+                record(120, path: "a.lnk", notice: .symbolicLink, eventType: .info),
+            ],
+            after: cursors(100, 100), state: &state)
+        XCTAssertEqual(first.events.count, 2)
+        FPEventNoticeWatcher.forgetFileTooLargeNotices(in: &state)
+        let second = FPEventNoticeWatcher.notices(
+            in: [
+                record(130, path: "big.mov", notice: .fileTooLarge, eventType: .error),
+                record(140, path: "a.lnk", notice: .symbolicLink, eventType: .info),
+            ],
+            after: first.cursors, state: &state)
+        XCTAssertEqual(second.events, [.fileTooLarge(path: "big.mov")])
     }
 
     /// 種類を記録できなかったパッケージ（#169）: 原因を通知へ運び、起動中に 1 回だけ知らせる。

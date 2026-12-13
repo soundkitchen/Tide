@@ -76,7 +76,7 @@ struct SettingsWindow: View {
         let newLimit = currentLimitBytes
         env.config.uploadSizeLimitBytes = newLimit
         if PartPlan.isUploadLimitRaised(from: oldLimit, to: newLimit) {
-            FileProviderController.signalUploadLimitRaised()
+            env.uploadLimitRaised()
         }
     }
 
@@ -455,7 +455,7 @@ struct SettingsWindow: View {
             // 取り込みで上限が上がったら、拒否済みのファイルを FP に送り直させる（Issue #178）。
             // この後の loadStateFromConfig → persistLimit は同じ値を書くだけなので、ここで判定する。
             if PartPlan.isUploadLimitRaised(from: oldLimit, to: env.config.uploadSizeLimitBytes) {
-                FileProviderController.signalUploadLimitRaised()
+                env.uploadLimitRaised()
             }
             loadStateFromConfig()  // 反映を即座に UI へ
             if connectionDiffers(from: payload) {

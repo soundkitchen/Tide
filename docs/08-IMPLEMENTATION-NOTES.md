@@ -428,21 +428,32 @@ FP ドメイン内のファイル編集（`modifyItem` の .contents）と削除
   作らない）。拡張から `reimportItems` を頼む手は使えない（#151）。
   → **上限超過は `.cannotSynchronize` で返す**（`wrapForCompletion`・判定 = `FileProviderWritePolicy.isHeldUntilUploadLimitRaised`・
   元のエラーは `NSUnderlyingErrorKey`）。SDK ヘッダ（`NSFileProviderError.h`）の規約: createItem / modifyItem がこれを返すと、
-  システムは OS の更新・拡張の更新・ディスク上の変更のどれかまで再送しない。アプリは**上限が上がったとき**
-  （`PartPlan.isUploadLimitRaised` = 無制限からの変更・下げた・同じは除く）に `signalErrorResolved(.cannotSynchronize)` を呼び
-  （`FileProviderController.signalUploadLimitRaised`・設定画面のスライダと設定の取り込みの 2 か所・ドラッグ中の連続は 1 秒待って
-  最後の 1 回にまとめる・ドメインが有効なときだけ）、停止を解除させる。送り直しは原因 1 の修正で新しい上限で判定される。
+  システムは OS の更新・拡張の更新・ディスク上の変更のどれかまで再送しない。アプリは `signalErrorResolved(.cannotSynchronize)`
+  を呼んで停止を解除させる（`FileProviderController.resumeUploadsHeldByLimit`）。送り直しは原因 1 の修正で今の上限で判定される
+  （まだ超えていればもう一度拒否されるだけ）。呼ぶ契機は 3 つ:
+  - **上限が上がったとき**（`PartPlan.isUploadLimitRaised` = 無制限からの変更・下げた・同じは除く。設定画面のスライダと設定の
+    取り込みの 2 か所 → `AppEnvironment.uploadLimitRaised`）
+  - **起動したとき**（fpOnly の bootstrap・signaler の開始直後）
+  - **ドメインが有効に戻ったとき**（#103 の signaler の復帰エッジ）
+  1 回しか送らないと、送れなかったとき（1 秒のデバウンス中の終了・クラッシュ・ドメインが無効・throw）に再開のきっかけが残らず、
+  中身を変えるまで上がらない（以前の一時エラーなら、いずれ再送されていた・PR #179 レビュー指摘 1）。続けて呼ばれたら 1 秒待って
+  最後の 1 回にまとめ、throw したら 10 秒あけて 3 回まで送る。ドメインが有効でなければ送らない（有効に戻ったときに送る）。
   **`.cannotSynchronize` は上限超過にしか使わない** — 解除の signal はこのエラーで止めた全 item を送り直させるので、ほかの失敗に
   使うと、一時エラーの再送が止まり、上限を上げたときに無関係な失敗まで送り直す。
 - **通知（#148）への影響**: サイズ超過は再送されない種類になったので、`FPEventNotice.fileTooLarge.isResentByDaemon` を false に
-  した（保存した位置から知らせる・アプリが止まっていた間の分も次の起動で出す）。成功の記録で通知済みを外す対象からも外した。
+  した（保存した位置から知らせる・アプリが止まっていた間の分も次の起動で出す）。ただし fileproviderd は `.cannotSynchronize` の
+  ファイルでも**変わるたびに送り直す**ので、頻繁に更新される大きなファイル（VM のディスクイメージ・DB）では拒否の記録が更新の
+  回数だけ増える。そこで同じファイルは 1 回にまとめる（`FPEventNotice.isNotifiedOncePerItem` = 再送される種類 + サイズ超過・
+  PR #179 レビュー指摘 2）。まとめを外すのは、そのパスの成功の記録と、上限を上げたとき（`FPEventNoticeWatcher.forgetFileTooLargeNotices`
+  = 上げてもまだ超えていれば、送り直しの拒否でもう一度知らせる）。まとめの記録はメモリだけなので、起動のたびにもう一度知らせうる
+  （起動時の送り直しで拒否されたとき = 以前の「起動中 1 回」と同じ）。
 - **当座の対処（修正前の実機・記録）**: 拡張のプロセスを終了 → fileproviderd が立ち上げ直して新しい上限を読んだ。再送は来なかった
   ので、各ファイルを同じフォルダに複製 → 新規作成として上がったことを S3 のマニフェスト（sha256・サイズ）で確認 → 元を削除 →
   複製を元の名前に戻した（rename = `copyObject`）。
 - **実機受け入れ（2026-12-14・dev バケット・全項目パス）**:
   - 上限 1GiB で 1.2GB のファイルを作成 → 拒否 1 回・fileproviderd には `FP -2005`（cannotSynchronize）で届き、サイズ超過の通知が
     出た。5 分間、拒否も create-item の実行も 1 回のまま（再送が止まる）。
-  - 上限を 2GiB に上げる → アプリが `Signaled File Provider: upload size limit raised` を出し、約 35 秒後（1.2GB の転送込み）に
+  - 上限を 2GiB に上げる → アプリが `Signaled File Provider: upload size limit raised`（当時の文言）を出し、約 35 秒後（1.2GB の転送込み）に
     上がった。S3 のマニフェストのサイズ・sha256 がローカルと一致。
   - 帯域を 5 MB/s にして 100MB を作成 → 作成から 23 秒で上がった（無制限では約 34 MB/s）= 拡張が書込のたびに帯域を読む。
   - 後片付け（フォルダの削除）後、`make soak-check-fp` は整合 OK。
@@ -1830,7 +1841,8 @@ fpOnly では `SyncEngine` を作らないため、`SyncEngine` から出して�
   - `fileTooLarge`: 作成・更新の catch で `SyncError.fileTooLarge` のとき。当初は fileproviderd が再試行するので**再送される種類**
     （起動後の分を、同じファイルは起動中 1 回だけ）だったが、#178 で拡張が `.cannotSynchronize` で返して再送を止めるように
     なったので**再送されない種類**へ移した（保存した位置から知らせ、アプリが止まっていた間の分も次の起動で出す。送り直し
-    〈ファイルの変更・上限を上げた〉でまた超えたらその都度知らせる）。内容つきの移動（改名と同時の編集）で新しい内容が設定の上限を超えたときも
+    〈ファイルの変更・上限を上げた〉でまた超えても、同じファイルは 1 回にまとめる。まとめは成功の記録と上限を上げたときに外す・
+    PR #179 レビュー指摘 2）。内容つきの移動（改名と同時の編集）で新しい内容が設定の上限を超えたときも
     これになる。移動のコピーの上限（5 GiB）による拒否は設定を変えても直らないので、拡張は別のエラー
     （`ExtensionWriter.MoveError.copyTooLarge`）で投げ、`writeFailed` として数える（PR #160 レビュー指摘 1: 移動の
     catch で一律に `writeFailed` にすると、内容つきの移動の上限超過まで「上限を調整して」が出なくなる）。

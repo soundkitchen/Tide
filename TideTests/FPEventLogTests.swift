@@ -377,6 +377,10 @@ final class FPEventLogTests: XCTestCase {
         // 種類を記録できなかったが受理した書込は、成功として終わるので再送されない（#175）
         XCTAssertFalse(FPEventNotice.packageKindNotRecordedSynced.isResentByDaemon)
         XCTAssertEqual(FPEventNotice.allCases.filter(\.isCountedFailure), [.writeFailed])
+        // まとめる種類 = 再送される種類 + サイズ超過（変わるたびに送り直される・PR #179 レビュー指摘 2）
+        XCTAssertEqual(
+            Set(FPEventNotice.allCases.filter(\.isNotifiedOncePerItem)),
+            Set(FPEventNotice.allCases.filter(\.isResentByDaemon) + [.fileTooLarge]))
     }
 
     /// 書込の失敗の印（#148）: 一過性（ネットワーク・並行書込の衝突）とキャンセルには付けない。

@@ -2195,8 +2195,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
     /// 設定のアップロード上限を超えたファイルは `.cannotSynchronize` で返す（Issue #178）。
     /// 一時エラーで返すと、fileproviderd は間隔を延ばしながら再送し続け、上限を上げても次の再送
     /// まで（数十分〜）上がらない。`.cannotSynchronize` なら再送を止め、ファイルが変わったときか、
-    /// アプリが上限を上げて `signalErrorResolved(.cannotSynchronize)` を呼んだときに送り直す
-    /// （`FileProviderController.signalUploadLimitRaised`）。このエラーは上限超過にしか使わない
+    /// アプリが `signalErrorResolved(.cannotSynchronize)` を呼んだとき（上限を上げた・起動した・ドメインが
+    /// 有効に戻った）に送り直す（`FileProviderController.resumeUploadsHeldByLimit`）。このエラーは上限超過にしか使わない
     /// （解除がほかの失敗まで送り直させないように）。
     private static func wrapForCompletion(_ error: Error) -> Error {
         let ns = error as NSError

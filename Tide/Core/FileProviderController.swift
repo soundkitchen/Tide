@@ -390,29 +390,46 @@ enum FileProviderController {
     private static var signalCooldownTask: Task<Void, Never>?
     private static var signalPendingDuringCooldown = false
 
-    /// アップロード上限が上がったことを fileproviderd へ伝え、上限で拒否したファイルを送り直させる
-    /// （Issue #178）。拡張は上限超過を `.cannotSynchronize` で返して再送を止めているので、
-    /// `signalErrorResolved(.cannotSynchronize)` でその停止を解除する。拡張は書込のたびに上限を
-    /// 読み直すので、送り直しは新しい上限で判定される。
+    /// 上限超過で止めたアップロードを fileproviderd に送り直させる（Issue #178）。拡張は上限超過を
+    /// `.cannotSynchronize` で返して再送を止めているので、`signalErrorResolved(.cannotSynchronize)`
+    /// でその停止を解除する。拡張は書込のたびに上限を読み直すので、送り直しは今の上限で判定される
+    /// （まだ超えていれば、もう一度拒否されるだけ）。
     ///
-    /// 設定画面のスライダは 1GB 刻みで値を書くため、ドラッグ中の連続した呼び出しは最後の 1 回に
-    /// まとめる（1 秒待つ）。fire-and-forget・ドメインが有効でなければ何もしない。
-    static func signalUploadLimitRaised() {
+    /// 呼ぶ契機は 3 つ（PR #179 レビュー指摘 1: 1 回しか送らないと、送れなかったときに再開の
+    /// きっかけが残らない = 中身を変えるまで上がらない）:
+    /// - 上限を上げたとき（設定画面・設定の取り込み = `AppEnvironment.uploadLimitRaised`）
+    /// - 起動したとき（上げた直後に終了した・送る前にクラッシュした分を拾う）
+    /// - ドメインが有効に戻ったとき（無効の間に上げた分を拾う・#103 の復帰エッジ）
+    ///
+    /// 設定画面のスライダは 1GB 刻みで値を書くため、続けて呼ばれたら最後の 1 回にまとめる（1 秒待つ）。
+    /// 送れなかったとき（throw）は間隔をあけて数回やり直す。ドメインが有効でなければ何もしない
+    /// （有効に戻ったときに送る）。fire-and-forget。
+    static func resumeUploadsHeldByLimit(reason: String) {
         uploadLimitSignalTask?.cancel()
         uploadLimitSignalTask = Task {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
-            uploadLimitSignalTask = nil
-            guard await domainStatus() == .enabled, let manager = NSFileProviderManager(for: domain) else { return }
-            do {
-                try await manager.signalErrorResolved(NSFileProviderError(.cannotSynchronize))
-                AppLogger.sync.notice("Signaled File Provider: upload size limit raised")
-            } catch {
-                AppLogger.sync.error("File Provider signalErrorResolved failed: \(String(describing: error), privacy: .private)")
+            for attempt in 1...resumeAttempts {
+                guard await domainStatus() == .enabled, let manager = NSFileProviderManager(for: domain) else {
+                    AppLogger.sync.info("Skipped File Provider signalErrorResolved (\(reason, privacy: .public)): domain is not enabled")
+                    return
+                }
+                do {
+                    try await manager.signalErrorResolved(NSFileProviderError(.cannotSynchronize))
+                    AppLogger.sync.notice("Signaled File Provider: resume uploads held by the size limit (\(reason, privacy: .public))")
+                    return
+                } catch {
+                    AppLogger.sync.error("File Provider signalErrorResolved failed (\(reason, privacy: .public), attempt \(attempt)): \(String(describing: error), privacy: .private)")
+                }
+                guard attempt < resumeAttempts else { return }
+                try? await Task.sleep(for: .seconds(resumeRetryDelaySeconds))
+                guard !Task.isCancelled else { return }
             }
         }
     }
 
+    private static let resumeAttempts = 3
+    private static let resumeRetryDelaySeconds = 10
     private static var uploadLimitSignalTask: Task<Void, Never>?
 
     private static func performSignal() {
