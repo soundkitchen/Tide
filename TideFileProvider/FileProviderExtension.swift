@@ -2191,8 +2191,22 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
     /// へ包む。規約外ドメイン（SyncError / MoveError 等の Swift エラー）を素通しすると
     /// fileproviderd が CRIT fault を吐く（M5 Phase 5-4 実機で観測。挙動は同じ一時エラー扱い
     /// だが規約違反）。SDK ヘッダの指示どおり NSXPCConnectionReplyInvalid + NSUnderlyingErrorKey。
+    ///
+    /// 設定のアップロード上限を超えたファイルは `.cannotSynchronize` で返す（Issue #178）。
+    /// 一時エラーで返すと、fileproviderd は間隔を延ばしながら再送し続け、上限を上げても次の再送
+    /// まで（数十分〜）上がらない。`.cannotSynchronize` なら再送を止め、ファイルが変わったときか、
+    /// アプリが上限を上げて `signalErrorResolved(.cannotSynchronize)` を呼んだときに送り直す
+    /// （`FileProviderController.signalUploadLimitRaised`）。このエラーは上限超過にしか使わない
+    /// （解除がほかの失敗まで送り直させないように）。
     private static func wrapForCompletion(_ error: Error) -> Error {
         let ns = error as NSError
+        if FileProviderWritePolicy.isHeldUntilUploadLimitRaised(error) {
+            return NSError(
+                domain: NSFileProviderErrorDomain,
+                code: NSFileProviderError.Code.cannotSynchronize.rawValue,
+                userInfo: [NSUnderlyingErrorKey: ns]
+            )
+        }
         if ns.domain == NSCocoaErrorDomain || ns.domain == NSFileProviderErrorDomain {
             return error
         }

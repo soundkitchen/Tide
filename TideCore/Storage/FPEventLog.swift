@@ -82,14 +82,17 @@ public enum FPEventNotice: String, Sendable, CaseIterable {
     /// fileproviderd が同じアイテムの除外を再送する種類か（#120 の再送嵐）。再送される種類は、
     /// アプリ側で同じアイテムを 1 回だけ通知する。改名の除外は後片付けの deleteItem で終わり、
     /// 再送されない。
-    /// サイズ超過・書込の失敗は、fileproviderd がエラーを一時的なものとして再試行するので再送される。
+    /// 書込の失敗は、fileproviderd がエラーを一時的なものとして再試行するので再送される。
+    /// サイズ超過は、拡張が `.cannotSynchronize` で返して再送を止める（#178）ので再送されない
+    /// （ファイルが変わったとき・上限を上げたときに 1 回送り直されるだけ）。
     /// 競合コピー・種類を記録できなかったが受理した書込（#175）は、書込が成功として終わるので再送されない。
     public var isResentByDaemon: Bool {
         switch self {
         case .unsyncableName, .symbolicLink, .packageHasUnsyncableItem, .packageTooManyFiles,
-             .packageKindNotRecorded, .fileTooLarge, .writeFailed:
+             .packageKindNotRecorded, .writeFailed:
             return true
-        case .renamedFileExcluded, .renamedFolderExcluded, .conflictCopyCreated, .packageKindNotRecordedSynced:
+        case .renamedFileExcluded, .renamedFolderExcluded, .conflictCopyCreated, .packageKindNotRecordedSynced,
+             .fileTooLarge:
             return false
         }
     }

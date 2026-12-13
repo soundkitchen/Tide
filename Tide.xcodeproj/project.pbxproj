@@ -38,6 +38,7 @@
 		2A7293E041FA3050D24D52C9 /* ReconcileWiringTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BC290FF01368C3B9C4056E2 /* ReconcileWiringTests.swift */; };
 		2ADD28F5A093205D7226FD0B /* ConflictNamer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04D0D58407498910750005E2 /* ConflictNamer.swift */; };
 		2E9708D4E3E70E135569D6E9 /* S3RestoreServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB9C972E2595BBDACA6526 /* S3RestoreServiceTests.swift */; };
+		2EA5078CDCDB5DA15A747FF3 /* UploadWriteSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BB077D10F93D30BFFC896F9 /* UploadWriteSettingsTests.swift */; };
 		2EBB084549F8B411C6EE0733 /* ManifestUpdaterBatchWriteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30394438C2E0ACFB3051CAF3 /* ManifestUpdaterBatchWriteTests.swift */; };
 		2F63A4955D81343BB2DB6113 /* Uploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85F1BD599EF87DA6A06796B7 /* Uploader.swift */; };
 		2F7BD8C37D51AF732E20C74A /* RemoteOpGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B51C567451A4C1C023697EF /* RemoteOpGate.swift */; };
@@ -71,6 +72,7 @@
 		5C259B9E9FD8A01379711B38 /* S3Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88605F9B48FCB78A345BA0E1 /* S3Client.swift */; };
 		60CB368AAC5B75DF875C8116 /* TideFileProvider.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 863B37F925AB5A36B3362386 /* TideFileProvider.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		61041DF6FC224E4E889AEA59 /* RestoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA79B58B863B37EB569088A6 /* RestoreService.swift */; };
+		61231D70A5CA6ED8F7414DC0 /* UploadWriteSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F00CD50CEBC7C72235F7DFB /* UploadWriteSettings.swift */; };
 		621CB09BF0E22C06E10EE7ED /* RemoteDeletionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0D68AB09D02E462ACB191F1 /* RemoteDeletionTests.swift */; };
 		642CDCBE726F73F932CC4471 /* TestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C03D88F728230F27E9AF7EC0 /* TestSupport.swift */; };
 		65324BA890583CEEFD1AECF5 /* ThreeWayMerge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46CB7DF2A036ADFC27A3CB2F /* ThreeWayMerge.swift */; };
@@ -347,6 +349,7 @@
 		59F23CB94F833EC830FA6227 /* SyncIssueClassifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncIssueClassifierTests.swift; sourceTree = "<group>"; };
 		5ABDB2D26A8597B0E62601E1 /* SyncEngine+FullScan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SyncEngine+FullScan.swift"; sourceTree = "<group>"; };
 		5BA27A7A23E75B745DD484D3 /* Tide.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Tide.entitlements; sourceTree = "<group>"; };
+		5BB077D10F93D30BFFC896F9 /* UploadWriteSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadWriteSettingsTests.swift; sourceTree = "<group>"; };
 		5BC8957AF1EC682C5F301DCC /* VersionHistoryKindConflictTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VersionHistoryKindConflictTests.swift; sourceTree = "<group>"; };
 		5D267182BF4D5A067BA32C6D /* FileProviderController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderController.swift; sourceTree = "<group>"; };
 		5D5816AA8726DE5B8FABC39D /* FileEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileEntry.swift; sourceTree = "<group>"; };
@@ -362,6 +365,7 @@
 		768FFB4507784287C979E47D /* ManifestSharding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManifestSharding.swift; sourceTree = "<group>"; };
 		78FFB1CC2790CF0DBF71B9F1 /* FileProviderEnumerationPagingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderEnumerationPagingTests.swift; sourceTree = "<group>"; };
 		7D575C0984B4BABFC8234BB1 /* Manifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Manifest.swift; sourceTree = "<group>"; };
+		7F00CD50CEBC7C72235F7DFB /* UploadWriteSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadWriteSettings.swift; sourceTree = "<group>"; };
 		7FA3E263638AE23AE02CCA7D /* FileProviderItemIdentifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderItemIdentifier.swift; sourceTree = "<group>"; };
 		80042D258EBBAC1F0873D580 /* ManifestFileEntryFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManifestFileEntryFactory.swift; sourceTree = "<group>"; };
 		85E7AEBB1325822C20880EF5 /* FPEventLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FPEventLogTests.swift; sourceTree = "<group>"; };
@@ -649,6 +653,7 @@
 				0B1FCEBC900F68780C8C5561 /* TransferStateStoreTests.swift */,
 				26B8754452476E7B305F6BA3 /* UploaderConflictTests.swift */,
 				ADD2E82201855CA97C6140BF /* UploaderTypeChangeTests.swift */,
+				5BB077D10F93D30BFFC896F9 /* UploadWriteSettingsTests.swift */,
 				5BC8957AF1EC682C5F301DCC /* VersionHistoryKindConflictTests.swift */,
 			);
 			path = TideTests;
@@ -687,6 +692,7 @@
 				88605F9B48FCB78A345BA0E1 /* S3Client.swift */,
 				FD2E764E5A839E22F97C187A /* S3RestoreService.swift */,
 				85F1BD599EF87DA6A06796B7 /* Uploader.swift */,
+				7F00CD50CEBC7C72235F7DFB /* UploadWriteSettings.swift */,
 			);
 			path = S3;
 			sourceTree = "<group>";
@@ -1050,6 +1056,7 @@
 				83C13DF97081A32AB79B39AB /* TideTmpDirectory.swift in Sources */,
 				753EC334FCA47556D2C7BF78 /* TransferProgress.swift in Sources */,
 				20E9EA51FE270AE4AFD8A963 /* TransferStateStore.swift in Sources */,
+				61231D70A5CA6ED8F7414DC0 /* UploadWriteSettings.swift in Sources */,
 				2F63A4955D81343BB2DB6113 /* Uploader.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1144,6 +1151,7 @@
 				A3DD7D936C5EB50A1769BC5E /* TransferProgressTests.swift in Sources */,
 				BBFF23668817A804F38D4ACF /* TransferPruneTests.swift in Sources */,
 				828EBD9EFC5BF9E0DB2276DC /* TransferStateStoreTests.swift in Sources */,
+				2EA5078CDCDB5DA15A747FF3 /* UploadWriteSettingsTests.swift in Sources */,
 				1C0A17697FC913A6ECF1B490 /* UploaderConflictTests.swift in Sources */,
 				CECE5F6A0DFB1688D2B8CE71 /* UploaderTypeChangeTests.swift in Sources */,
 				B98BF0330A5D08EE57261ED6 /* VersionHistoryKindConflictTests.swift in Sources */,

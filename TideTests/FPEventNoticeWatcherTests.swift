@@ -147,17 +147,20 @@ final class FPEventNoticeWatcherTests: XCTestCase {
         ])
     }
 
-    /// サイズ超過は再送される種類 = 起動後の分を、同じファイルは 1 回だけ知らせる。
-    func testFileTooLargeIsNotifiedOncePerLaunch() {
+    /// サイズ超過は再送されない種類（#178 = 拡張が `.cannotSynchronize` で返す）= 保存した位置から
+    /// 知らせ、アプリが止まっていた間の分も出す。送り直し（ファイルの変更・上限を上げた）でまた超えた
+    /// ときは、その都度知らせる。
+    func testFileTooLargeUsesSavedCursor() {
         var state = FPEventNoticeWatcher.State()
         let result = FPEventNoticeWatcher.notices(
             in: [
+                record(40, path: "old.mov", notice: .fileTooLarge, eventType: .error),
                 record(50, path: "big.mov", notice: .fileTooLarge, eventType: .error),
                 record(110, path: "big.mov", notice: .fileTooLarge, eventType: .error),
-                record(120, path: "big.mov", notice: .fileTooLarge, eventType: .error),
             ],
-            after: cursors(100, 100), state: &state)
-        XCTAssertEqual(result.events, [.fileTooLarge(path: "big.mov")])
+            after: cursors(100, 45), state: &state)
+        XCTAssertEqual(result.events, [.fileTooLarge(path: "big.mov"), .fileTooLarge(path: "big.mov")])
+        XCTAssertTrue(state.notified.isEmpty, "再送されない種類は通知済みに積まない")
     }
 
     /// 種類を記録できなかったパッケージ（#169）: 原因を通知へ運び、起動中に 1 回だけ知らせる。

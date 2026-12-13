@@ -69,9 +69,15 @@ struct SettingsWindow: View {
         noLimit || limitGB > 1
     }
 
-    /// 選択値を ConfigStore に書く（次回キュー周回で Uploader が読み直す＝即反映）。
+    /// 選択値を ConfigStore に書く（次回キュー周回で Uploader が、次の書込で FP 拡張が読み直す＝即反映）。
+    /// 上限が上がったときは、上限で拒否済みのファイルを FP に送り直させる（Issue #178）。
     private func persistLimit() {
-        env.config.uploadSizeLimitBytes = currentLimitBytes
+        let oldLimit = env.config.uploadSizeLimitBytes
+        let newLimit = currentLimitBytes
+        env.config.uploadSizeLimitBytes = newLimit
+        if PartPlan.isUploadLimitRaised(from: oldLimit, to: newLimit) {
+            FileProviderController.signalUploadLimitRaised()
+        }
     }
 
     var body: some View {
@@ -444,7 +450,13 @@ struct SettingsWindow: View {
         settingsMessage = nil
         do {
             let payload = try SettingsTransfer.read(from: url)
+            let oldLimit = env.config.uploadSizeLimitBytes
             SettingsTransfer.applyTunables(payload, to: env.config)
+            // 取り込みで上限が上がったら、拒否済みのファイルを FP に送り直させる（Issue #178）。
+            // この後の loadStateFromConfig → persistLimit は同じ値を書くだけなので、ここで判定する。
+            if PartPlan.isUploadLimitRaised(from: oldLimit, to: env.config.uploadSizeLimitBytes) {
+                FileProviderController.signalUploadLimitRaised()
+            }
             loadStateFromConfig()  // 反映を即座に UI へ
             if connectionDiffers(from: payload) {
                 env.pendingImportedSettings = payload

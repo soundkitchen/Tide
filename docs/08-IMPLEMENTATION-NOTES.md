@@ -28,7 +28,7 @@
 - **stale UploadId 回復（Issue #33、2026-06-25）**: 再開時に死んだ UploadId（前回 complete 済み→`clearUpload` 前にクラッシュ／7 日ライフサイクル失効）は `NoSuchUpload` で空振りする。`S3ErrorClassifier.isNoSuchUpload(_:)` を新設し、`MultipartUploader.upload()` の complete を inner do/catch で包む。**complete が `NoSuchUpload`** なら `headObject(key:)` で本体を確認し、**存在 & `head.size == bytesRead`（読了総バイト＝完成オブジェクトサイズ）一致なら identity（etag/versionId）を回収して成功扱い**（checkpoint クリア）。回収不能（本体なし/サイズ不一致＝MPU が本当に失われた）は checkpoint を破棄して rethrow＝次回フル再開（新規 `createMultipartUpload`）に委ねる。**併せて経路2**: `uploadPart` が `NoSuchUpload`（失効 MPU）になった場合も、旧挙動の外側 catch は checkpoint を保持して死んだ UploadId を毎周回再開し続け**そのファイルは変更されるまで永久に上がらなかった**ため、外側 catch に `isNoSuchUpload` 分岐を足して checkpoint を破棄しフル再開に委ねる。回収オブジェクトの同一性は `head.size == bytesRead` + 後段マニフェスト RMW（`ThreeWayMerge.decideUpload`）の競合検出が二重防壁。`headObject` は `MultipartUploadClient` シームに追加（`TideS3Client` は既存メソッドで適合）。検証は fake 主体（`MultipartUploaderTests` の complete 回収/回収不能/uploadPart 失効 3 ケース + `S3ErrorClassifierTests`）。NB: `NoSuchUpload` は HTTP 404 で返るため `isNotFound` とも一致し得るので、再開専用にコード文字列で明示判定する。
 - **object metadata に `sha256` を付けない**（両経路）。create 時点で sha256 未確定 ＆ 参照経路が無いため。整合性の真実は `ManifestFileEntry.sha256`。metadata は `mtime`/`device`/`size` のみ。
 - **マニフェスト `etag` は S3 返値をそのまま格納**（単発=MD5、マルチ=`<md5>-<partcount>`）。整合性は sha256 ベースなので etag パーサ不要。
-- **アップロード上限は「1 ファイルあたり」**（バケット総量ではない）。`ConfigStore.uploadSizeLimitBytes`（既定 1GiB、`-1`=無制限）。**Uploader は周回ごとに `config` から読み直す**（Settings 変更が次の処理で反映）。上限はアップロード方向のみ＝ダウンロード（復元）は常に許可。
+- **アップロード上限は「1 ファイルあたり」**（バケット総量ではない）。`ConfigStore.uploadSizeLimitBytes`（既定 1GiB、`-1`=無制限）。**Uploader は周回ごとに `config` から読み直す**（Settings 変更が次の処理で反映）。**FP 拡張も書込のたびに読み直す**（Issue #178・`UploadWriteSettings`・下の「アップロード上限の変更を FP 拡張へ届ける」節）。上限はアップロード方向のみ＝ダウンロード（復元）は常に許可。
 - **上限超過は黙ってスキップしない**: `SyncError.fileTooLarge` を投げ、`SyncEngine.handleProcessingFailure` がリトライせずに `recentIssues` へ明示 + `sync_log` error + キュー除去（「このファイルはバックアップされていない」を可視化）。バックアップツールでサイレントな取りこぼしは最悪なので必ず見せる。
 - **大ファイルのダウンロードも `streamObject` でチャンク・ストリーミング書込**（旧 200MiB インメモリ cap を撤廃。メモリはチャンク有界）。マニフェスト経路の 16MiB cap は厳守。**復元の DoS ガード（M7）は `Downloader` 側に移動**: streaming の sink で受信累積長を `entry.size` と突合し、超過は `DownloadAbort.tooLarge` → 部分 tmp を破棄して仕切り直す（巨大本文によるローカルディスク枯渇を復元経路でも防ぐ。M4 を復元でも維持）。サイズ基準は**真実値であるマニフェスト `entry.size`**（アップロード上限は適用しない）。親ディレクトリ作成は SHA 検証後に行い、不一致時の空ディレクトリ litter を残さない。
 - **Settings の上限 UI**: `SettingsWindow` の Sync セクションに **スライダ**「Upload size limit」（1〜100GB・1GB 刻み）と **Toggle「No upload size limit」**（無制限=-1）。`ConfigStore` は @Observable でないので `@State`（`noLimit` / `limitGB`）で持ち `onAppear` で読込・`onChange` で書込（write-through）。**既定 1GB より大きい or 無制限を選ぶと課金注意 caption を表示**（ストレージ容量だけでなく**通信量（転送・egress）**の課金も増える旨を明記）。新規 xcstrings キーは `extractionState:"manual"`。
@@ -159,7 +159,7 @@ FP ドメイン内のファイル編集（`modifyItem` の .contents）と削除
 - **modifyItem 競合**: `.conflict` は FSEvents 側 `resolveUploadConflict` と対称 — ローカル編集を `ConflictNamer` の別 path へ上げ直し（tmp はコールバック中生存 = 再アップロード可）、completion は**リモート現行 entry の item + `shouldFetchContent=true`**（正規パスはリモート勝ち）。**受理・収束を実機確認**（正規 = リモート版 / copy = ローカル編集・データ損失ゼロ）。メタデータのみの modifyItem は黙って受理（remainingFields に残すと永久再試行）。
 - **書込後のキャッシュ無効化 + stale ロード破棄（bounce 防止の要）**: 書込が **S3 に確定した後**に `ManifestGenerationCache.invalidateAfterLocalWrite()` を呼ぶ。**世代を局所構築せず**、`cached = nil`（次の `current()` は S3 から読み直す）+ `lastLocalWriteAt` 前進（書込前に開始した進行中ロードを stale 破棄）+ `onNewGeneration`（自己 signal）だけを行う。S3 が truth の単一の出所になり、completion で返した item（書いた entry から生成）と読み直し後の item は同一 itemVersion（sha256）= システム側の再適用は no-op = bounce しない。※初期実装の**局所世代構築（`recordLocalChange`）は撤去**（PR #58 レビュー #2/#3）— cold 時に他シャードを欠いた near-empty 世代を捏造して 30 秒配信し、温世代 + live etag では他デバイスの同シャード追加ファイルを恒久的に隠していたため。stale ロード破棄は `loadSnapshot` に開始時刻を task と束ねて持たせ（await 後の共有状態読みで開始時刻を取り違えない・レビュー #4）、閾値（`max(lastLocalWriteAt, minStartedAt)`）を満たすまで **while ループ**で読み直す（読み直し中の追加書込も取りこぼさない・レビュー #5）。single-flight のクリアは `if inflight?.task == task` の identity ガードで合流者の再ロードを握り潰さない（レビュー #6）。
 - **signal の役割分担**: 拡張の `ManifestUpdater` は `onManifestDidWrite` を**明示 nil** — 拡張の anchor 前進は `invalidateAfterLocalWrite` → `onNewGeneration` → 自己 signal が一元的に担う（アプリ側は世代ログを持たないため書込確定点 hook が signal の正位置、という対比）。
-- **セキュリティゲート**: identifier→path 変換直後の `validateRelativePath`・サイズ上限（`uploadSizeLimitBytes`）・**帯域上限（`uploadBandwidthBytesPerSec` の `RateLimiter`・アプリと同規約。拡張はループ無し短命なので構築時の値で固定**・レビュー #7）・SSE-S3（putObject/MPU 内で明示）・`NoFollowFileReader`（fileproviderd 提供 tmp は静止が契約だが多層防御）・conflict copy 名も `validateRelativePath` を通す。itemVersion の contentVersion 符号化と 3-way ベース復号は `FileProviderWritePolicy`（TideCore）に**対で同居**させ往復テストで固定（別モジュール分断による無言破壊を防ぐ・レビュー #8）。
+- **セキュリティゲート**: identifier→path 変換直後の `validateRelativePath`・サイズ上限（`uploadSizeLimitBytes`）・**帯域上限（`uploadBandwidthBytesPerSec` の `RateLimiter`・アプリと同規約・レビュー #7。当初は「拡張はループ無し短命」として構築時の値で固定したが、実際の拡張は何日も生き続け設定の変更が効かなかった → #178 で上限とともに書込のたびに読み直す**）・SSE-S3（putObject/MPU 内で明示）・`NoFollowFileReader`（fileproviderd 提供 tmp は静止が契約だが多層防御）・conflict copy 名も `validateRelativePath` を通す。itemVersion の contentVersion 符号化と 3-way ベース復号は `FileProviderWritePolicy`（TideCore）に**対で同居**させ往復テストで固定（別モジュール分断による無言破壊を防ぐ・レビュー #8）。
 - **実機受け入れ**（2026-07-06）: FP 編集 → pull で syncRoot 反映 / FP 削除 → 全デバイス削除 / 削除拒否 + 復元 / 編集競合の両方保持 / bounce ゼロ / sync_log エラー 0。既知の残余レース（redeclare 観測前窓・無条件 DELETE）は 5-2 設計時に再評価 — 拡張書込は同一チョークポイント経由のため**新しい窓は増えない**（従来どおり記録のまま）。
 
 #### createItem / ディレクトリ削除（M5 Phase 5-3・2026-07-09）
@@ -400,17 +400,47 @@ FP ドメイン内のファイル編集（`modifyItem` の .contents）と削除
 
 - **何をするか**: `ExtensionServices.fromSharedConfig` は、作ったサービス（S3 クライアント・マニフェストのキャッシュ・書き手〈`ManifestUpdater` = `IndexUpdateCoalescer`〉・`.syncignore` のキャッシュ・レジストリ 7 本・実体化の観測・イベントログ）をプロセスの静的な置き場に持ち、同じプロセスの次のインスタンスにも同じものを返す。
 - **なぜ**: fileproviderd は同じプロセスの中で拡張のインスタンスを作り直し、見限った古いインスタンスが処理中の書込を抱えたまま新しいインスタンスと同居することがある（#151 の再現: パッケージへの再取り込みで見限られた古いインスタンスが、移動を抱えて約 90 秒生き続けた）。インスタンスごとにサービスを作ると、index の更新をまとめる仕組みが別々になって index.json を奪い合い（CAS 8 回失敗 → index が古いまま = `soak-check-fp` の persistent DRIFT）、レジストリは同じ JSON を別々の actor が読み書きして互いの追加を上書きしうる。
-- **3 段に分けて、変わった段だけ作り直す**（PR #157 レビュー指摘 1）: サービスを丸ごと作り直すと、古いインスタンスが書込を抱えて生きている間、同じプロセスにコアレッサとレジストリが 2 つずつでき、#151 と同じ奪い合いが戻る（レジストリの上書きで除外の予約 = `dirExclusionHolds` などが落ちれば、#120 の「予約つきの後始末は S3 に触れない」も崩れうる）。そこで値を 3 段に分け、変わった段とその下の段だけを作り直す（判定 = `FileProviderServiceSharing.plan`・回帰 = `FileProviderServiceSharingTests`）。
+- **段に分けて、変わった段だけ作り直す**（PR #157 レビュー指摘 1。当初 3 段 → #178 で 2 段）: サービスを丸ごと作り直すと、古いインスタンスが書込を抱えて生きている間、同じプロセスにコアレッサとレジストリが 2 つずつでき、#151 と同じ奪い合いが戻る（レジストリの上書きで除外の予約 = `dirExclusionHolds` などが落ちれば、#120 の「予約つきの後始末は S3 に触れない」も崩れうる）。そこで値を段に分け、変わった段とその下の段だけを作り直す（判定 = `FileProviderServiceSharing.plan`・回帰 = `FileProviderServiceSharingTests`）。
   - **① 状態**（レジストリ 7 本・実体化の観測・イベントログ・ドメインへの signal）: ドメインの識別子・epoch（#104）・バケット。ドメインの作り直し（epoch が変わる）でだけ作り直す。
-  - **② 接続**（S3 クライアント・マニフェストのキャッシュ・`ManifestUpdater` = `IndexUpdateCoalescer`・`.syncignore` のキャッシュ）: リージョン・deviceId・認証情報。
-  - **③ 書き手**（アップロードの上限・帯域の `RateLimiter`）: 上限・帯域。② の S3 クライアントと updater を使い回して書き手だけを作るので、設定画面での帯域・上限の変更では奪い合いは起きない。
+  - **② 接続**（S3 クライアント・マニフェストのキャッシュ・`ManifestUpdater` = `IndexUpdateCoalescer`・`.syncignore` のキャッシュ・書き手〈帯域の `RateLimiter` を含む〉）: リージョン・deviceId・認証情報。
+  - **旧 ③ 書き手（#178 で撤去）**: 当初はアップロードの上限・帯域をキーにした 3 段目で、② を使い回したまま書き手だけを作り直していた。ただし作り直すのは fileproviderd が新しいインスタンスを作ったときだけで、拡張が生きている間は設定の変更が効かなかった。書き手が書込のたびに読み直すようにしたので段そのものが要らなくなった。
 - **残る窓**: ② を作り直したとき（認証情報の入れ替え・deviceId の作り直し〈#121〉・リージョンの変更 = どれもまれ）に、古いインスタンスが書込を抱えて生きていれば、コアレッサとマニフェストのキャッシュが 2 つずつになる。index.json の奪い合いで CAS が尽きると index が古いまま残りうる（`soak-check-fp` の DRIFT・後の書込で治る）。キャッシュは同じ世代ログに書きうる。レジストリ（①）は 2 つにならない。① を作り直すのはドメインの作り直しのときで、古い epoch のレジストリは次のプロセスが読込時に捨てる（#104 の意味論のまま）。
-- **値は 1 度だけ読む**: キーに入れた値（epoch・deviceId・上限・帯域）をそのまま構築に使う。構築の中で設定を読み直すと、キーが作った値を表さなくなる（PR #157 レビュー指摘 3）。
-- **設定が欠けたとき**（factoryReset のあと・認証情報が無いとき）: 認証情報を持つ段（② と ③）を置き場から外す。① は残し、設定が戻ったら使い回す（PR #157 レビュー指摘 5）。外すのは未セットアップと `KeychainStore.load()` が nil（認証情報が無い）の 2 つだけで、**Keychain の読み取りの一時的な失敗（`load()` が throw）では外さない**（Issue #158）。外すと次のインスタンスが ② を作り直し、書込を抱えた古いインスタンスと同居して上の「残る窓」と同じ奪い合いになる。読み取りに失敗したインスタンスは従来どおり nil を返す。サービスは init で 1 度だけ作るので、そのインスタンスは寿命のあいだ `notAuthenticated` を返し続け、読み直すのは fileproviderd が次のインスタンスを作ったときになる（置き場に有効な接続が残っていても使わない = 使い回す形は据え置き・PR #159 レビュー指摘 1）。そのあいだに認証情報が入れ替わっていれば、読み取りが戻ったときのキーの比較で ② は作り直される。
-- **ログ**: `Extension: shared services in this process: state=… connection=… writer=…`（各段が `reused` か `built` か）。① を作ったときは従来どおり `Extension: captured domain epoch …` も出る。
+- **値は 1 度だけ読む**: キーに入れた値（epoch・deviceId）をそのまま構築に使う。構築の中で設定を読み直すと、キーが作った値を表さなくなる（PR #157 レビュー指摘 3）。
+- **設定が欠けたとき**（factoryReset のあと・認証情報が無いとき）: 認証情報を持つ段（②）を置き場から外す。① は残し、設定が戻ったら使い回す（PR #157 レビュー指摘 5）。外すのは未セットアップと `KeychainStore.load()` が nil（認証情報が無い）の 2 つだけで、**Keychain の読み取りの一時的な失敗（`load()` が throw）では外さない**（Issue #158）。外すと次のインスタンスが ② を作り直し、書込を抱えた古いインスタンスと同居して上の「残る窓」と同じ奪い合いになる。読み取りに失敗したインスタンスは従来どおり nil を返す。サービスは init で 1 度だけ作るので、そのインスタンスは寿命のあいだ `notAuthenticated` を返し続け、読み直すのは fileproviderd が次のインスタンスを作ったときになる（置き場に有効な接続が残っていても使わない = 使い回す形は据え置き・PR #159 レビュー指摘 1）。そのあいだに認証情報が入れ替わっていれば、読み取りが戻ったときのキーの比較で ② は作り直される。
+- **ログ**: `Extension: shared services in this process: state=… connection=…`（各段が `reused` か `built` か。#178 までは `writer=…` もあった）。① を作ったときは従来どおり `Extension: captured domain epoch …` も出る。
 - **認証情報**: 比べるのはアクセスキー ID とシークレットの SHA-256（`FileProviderServiceSharing.credentialsDigest`）で、置き場のキーにシークレットを平文で持たない。S3 クライアントは元々どおり認証情報をメモリに持つ（ファイルには書かない）。
 - **置き場のロック**: 構築（S3 クライアント・App Group コンテナの解決）を握ったまま行うので NSLock で守る（PR #157 レビュー指摘 2）。
-- **据え置き**: 古い設定を読んだインスタンスが、あとから新しい設定のサービスを上書きする競合（A が帯域 L1 を読む → アプリが L2 に変える → B が L2 で作る → A が L1 で作り直す）は残る（PR #157 レビュー指摘 4・狭い）。次のインスタンスが来れば正しい値に戻る。
+- **据え置き**: 古い設定を読んだインスタンスが、あとから新しい設定のサービスを上書きする競合（A が設定 L1 を読む → アプリが L2 に変える → B が L2 で作る → A が L1 で作り直す）は残る（PR #157 レビュー指摘 4・狭い）。次のインスタンスが来れば正しい値に戻る。#178 で帯域・上限はキーから外れた（書込のたびに読む）ので、この競合が関わるのはキーに残る値（deviceId・認証情報など）だけになった。
+
+#### アップロード上限の変更を FP 拡張へ届ける（Issue #178・2026-12-14）
+
+- **症状（実機）**: 設定で上限を 1GiB → 2GiB に上げても、1GiB 超（2GiB 未満）のファイルが `fileTooLarge` で拒否され続けた。
+  設定（group suite）は 2GiB で保存済みで、拡張のプロセスは 5 日前から動き続けていた。
+- **原因 1 = 拡張が上限を読み直さない**: 上限・帯域はインスタンスを作るとき（`ExtensionServices.fromSharedConfig`）に 1 度だけ
+  読み、書き手（旧 段 ③）がその値で固定されていた。拡張は「ループ無し短命」の前提だったが、実際は何日も生き続ける。
+  → **書き手が書込のたびに読み直す**（`ExtensionWriter.uploadSettings` = `UploadWriteSettings.current(config)`・上限の判定の
+  直前に読み、帯域は共有の `RateLimiter` へ `setRate` で反映）。段 ③ は撤去し、書き手は段 ②（接続）と一緒に作る
+  （上の「拡張のサービスはプロセスで共有」節）。`ConfigStore` は 1 つを使い回す（group suite の UserDefaults はアプリの書込を
+  プロセスを跨いで反映する）。回帰 = `UploadWriteSettingsTests`。
+- **原因 2 = 拒否済みのファイルが再送待ちのまま残る**: 上限超過を一時エラー（`NSXPCConnectionReplyInvalid` に包んだもの）で返して
+  いたため、fileproviderd は間隔を延ばしながら再送していた（実測: 1 分 → 数分 → 数十分）。上限を上げても次の再送まで上がらず、
+  `touch` で更新日時を変えても再送は起きなかった（`diffs:mtime` として扱うだけで、中身の版が変わらないためアップロードの作業を
+  作らない）。拡張から `reimportItems` を頼む手は使えない（#151）。
+  → **上限超過は `.cannotSynchronize` で返す**（`wrapForCompletion`・判定 = `FileProviderWritePolicy.isHeldUntilUploadLimitRaised`・
+  元のエラーは `NSUnderlyingErrorKey`）。SDK ヘッダ（`NSFileProviderError.h`）の規約: createItem / modifyItem がこれを返すと、
+  システムは OS の更新・拡張の更新・ディスク上の変更のどれかまで再送しない。アプリは**上限が上がったとき**
+  （`PartPlan.isUploadLimitRaised` = 無制限からの変更・下げた・同じは除く）に `signalErrorResolved(.cannotSynchronize)` を呼び
+  （`FileProviderController.signalUploadLimitRaised`・設定画面のスライダと設定の取り込みの 2 か所・ドラッグ中の連続は 1 秒待って
+  最後の 1 回にまとめる・ドメインが有効なときだけ）、停止を解除させる。送り直しは原因 1 の修正で新しい上限で判定される。
+  **`.cannotSynchronize` は上限超過にしか使わない** — 解除の signal はこのエラーで止めた全 item を送り直させるので、ほかの失敗に
+  使うと、一時エラーの再送が止まり、上限を上げたときに無関係な失敗まで送り直す。
+- **通知（#148）への影響**: サイズ超過は再送されない種類になったので、`FPEventNotice.fileTooLarge.isResentByDaemon` を false に
+  した（保存した位置から知らせる・アプリが止まっていた間の分も次の起動で出す）。成功の記録で通知済みを外す対象からも外した。
+- **当座の対処（修正前の実機・記録）**: 拡張のプロセスを終了 → fileproviderd が立ち上げ直して新しい上限を読んだ。再送は来なかった
+  ので、各ファイルを同じフォルダに複製 → 新規作成として上がったことを S3 のマニフェスト（sha256・サイズ）で確認 → 元を削除 →
+  複製を元の名前に戻した（rename = `copyObject`）。
+- **受け入れで確かめること**: ① 上限を下げて上限超のファイルを作る → `.cannotSynchronize` で拒否され、以後の再送が来ない
+  （イベントログに拒否が 1 回だけ）・② 上限を上げる → 数秒で送り直されて上がる・③ 帯域の変更が拡張のアップロードに効く。
 
 #### FP 実体化連動バッジ（Issue #65・2026-07-14）
 
@@ -1739,7 +1769,7 @@ FP 拡張が `excludedFromSync` で拒否したファイルは、ローカルに
   （再送されない種類）は位置を `ConfigStore.fpNoticeCursor`（#148 で `fpNoticeRenameCursor` から改名・キーの文字列は同じ）に保存し、**アプリが止まっていた間の改名も次の
   起動で知らせる**（再送されないので、ここで逃すと二度と出ない。保存が無い初回・`reset()` 後は起動時刻から）。
 - **重複の防ぎ方**: fileproviderd は作成時の除外を再送する（実測: フォルダ単位の除外は 10 日で 33 件に 799 回）ので、
-  再送される種類（`isResentByDaemon` = 作成時の 2 種・パッケージの丸ごと除外 2 種〈#140〉・サイズ超過と書込の失敗〈#148・下の「fpOnly の競合コピー…」節〉）は同じアイテムを**起動中に 1 回だけ**通知する（記録はメモリだけ・
+  再送される種類（`isResentByDaemon` = 作成時の 2 種・パッケージの丸ごと除外 2 種〈#140〉・書込の失敗〈#148・下の「fpOnly の競合コピー…」節〉。サイズ超過は #178 で再送されない側へ移った）は同じアイテムを**起動中に 1 回だけ**通知する（記録はメモリだけ・
   ユーザ確定 = 再起動すると再送分をもう一度知らせる。記録は 1 万件で空にする）。改名の除外は後片付けで終わり再送されない
   （実測 17 件に 17 回）ので毎回知らせる。identifier は `notBackedUp:<種類>:<表示パス>`。
 - **多数のときはまとめる（PR #149 レビュー指摘 1 でユーザ確定）**: symlink を多く含むフォルダ（venv・`node_modules/.bin` 等）を
@@ -1784,8 +1814,10 @@ fpOnly では `SyncEngine` を作らないため、`SyncEngine` から出して�
   - `conflictCopyCreated`: 競合を記録する 6 か所（作成・更新・形式の切り替え・パッケージ・移動先が同じ更新）。退避先の
     パスは `details` に入れる（Sync Activity で見える）。書込は成功として終わるので**再送されない種類** = 位置を保存し、
     アプリが止まっていた間の競合コピーも次の起動で知らせる（ユーザ確定）。まとめない（1 件ずつ手で直す必要がある）。
-  - `fileTooLarge`: 作成・更新の catch で `SyncError.fileTooLarge` のとき。fileproviderd が再試行するので**再送される種類**
-    = 起動後の分を、同じファイルは起動中 1 回だけ。内容つきの移動（改名と同時の編集）で新しい内容が設定の上限を超えたときも
+  - `fileTooLarge`: 作成・更新の catch で `SyncError.fileTooLarge` のとき。当初は fileproviderd が再試行するので**再送される種類**
+    （起動後の分を、同じファイルは起動中 1 回だけ）だったが、#178 で拡張が `.cannotSynchronize` で返して再送を止めるように
+    なったので**再送されない種類**へ移した（保存した位置から知らせ、アプリが止まっていた間の分も次の起動で出す。送り直し
+    〈ファイルの変更・上限を上げた〉でまた超えたらその都度知らせる）。内容つきの移動（改名と同時の編集）で新しい内容が設定の上限を超えたときも
     これになる。移動のコピーの上限（5 GiB）による拒否は設定を変えても直らないので、拡張は別のエラー
     （`ExtensionWriter.MoveError.copyTooLarge`）で投げ、`writeFailed` として数える（PR #160 レビュー指摘 1: 移動の
     catch で一律に `writeFailed` にすると、内容つきの移動の上限超過まで「上限を調整して」が出なくなる）。

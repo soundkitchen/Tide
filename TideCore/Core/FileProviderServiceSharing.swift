@@ -6,18 +6,18 @@ import Foundation
 /// fileproviderd は同じプロセスの中で拡張のインスタンスを作り直し、見限った古いインスタンスが
 /// 処理中の書込を抱えたまま新しいインスタンスと同居することがある。サービスを作り直すと、同じ
 /// プロセスにコアレッサやレジストリが 2 つずつでき、index.json の奪い合い・同じ JSON の上書きが
-/// 起きる。そこでサービスを 3 段に分け、変わった値に応じて必要な段だけを作り直す:
+/// 起きる。そこでサービスを 2 段に分け、変わった値に応じて必要な段だけを作り直す:
 ///
 /// - 段 ① 状態（`StateKey`）: レジストリ 5 本・実体化の観測・イベントログ。ドメイン・epoch・
 ///   バケットが同じ限り作り直さない（レジストリの予約を上書きで落とさない）。
 /// - 段 ② 接続（`ConnectionKey`）: S3 クライアント・マニフェストのキャッシュ・書込の
-///   `ManifestUpdater`（= `IndexUpdateCoalescer`）・`.syncignore` のキャッシュ。リージョン・
+///   `ManifestUpdater`（= `IndexUpdateCoalescer`）・`.syncignore` のキャッシュ・書き手。リージョン・
 ///   deviceId・認証情報が変わったときだけ作り直す。
-/// - 段 ③ 書き手（`WriterKey`）: アップロードの上限・帯域。段 ② を使い回したまま書き手だけを作る
-///   （帯域・上限の変更では奪い合いが起きない）。
 ///
-/// 上の段を作り直すときは、下の段もすべて作り直す（段 ② は段 ① のドメインへ signal し、
-/// 段 ③ は段 ② の S3 クライアントと updater で書く）。
+/// 上の段を作り直すときは、下の段も作り直す（段 ② は段 ① のドメインへ signal する）。
+/// アップロードの上限・帯域はキーに入れない — 書き手が書込のたびに読み直す（Issue #178・
+/// `UploadWriteSettings`。以前は段 ③ として構築時の値で固定し、拡張が生きている間は
+/// 設定の変更が効かなかった）。
 public enum FileProviderServiceSharing {
     public struct StateKey: Equatable, Sendable {
         public let domainIdentifier: String
@@ -44,25 +44,13 @@ public enum FileProviderServiceSharing {
         }
     }
 
-    public struct WriterKey: Equatable, Sendable {
-        public let uploadSizeLimitBytes: Int64
-        public let uploadBandwidthBytesPerSec: Int64
-
-        public init(uploadSizeLimitBytes: Int64, uploadBandwidthBytesPerSec: Int64) {
-            self.uploadSizeLimitBytes = uploadSizeLimitBytes
-            self.uploadBandwidthBytesPerSec = uploadBandwidthBytesPerSec
-        }
-    }
-
     public struct Key: Equatable, Sendable {
         public let state: StateKey
         public let connection: ConnectionKey
-        public let writer: WriterKey
 
-        public init(state: StateKey, connection: ConnectionKey, writer: WriterKey) {
+        public init(state: StateKey, connection: ConnectionKey) {
             self.state = state
             self.connection = connection
-            self.writer = writer
         }
     }
 
@@ -70,20 +58,17 @@ public enum FileProviderServiceSharing {
     public struct Plan: Equatable, Sendable {
         public let reuseState: Bool
         public let reuseConnection: Bool
-        public let reuseWriter: Bool
 
-        public init(reuseState: Bool, reuseConnection: Bool, reuseWriter: Bool) {
+        public init(reuseState: Bool, reuseConnection: Bool) {
             self.reuseState = reuseState
             self.reuseConnection = reuseConnection
-            self.reuseWriter = reuseWriter
         }
     }
 
     public static func plan(cached: Key?, new: Key) -> Plan {
         let reuseState = cached?.state == new.state
         let reuseConnection = reuseState && cached?.connection == new.connection
-        let reuseWriter = reuseConnection && cached?.writer == new.writer
-        return Plan(reuseState: reuseState, reuseConnection: reuseConnection, reuseWriter: reuseWriter)
+        return Plan(reuseState: reuseState, reuseConnection: reuseConnection)
     }
 
     /// 認証情報の比較用の値 = アクセスキー ID + シークレットの SHA-256。シークレットの入れ替えも

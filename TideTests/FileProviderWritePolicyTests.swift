@@ -390,4 +390,21 @@ final class FileProviderWritePolicyTests: XCTestCase {
         XCTAssertEqual(P.packageKindAction(systemIsPackage: false, nameIsPackage: true, node: directory), .recordFolder)
         XCTAssertEqual(P.packageKindAction(systemIsPackage: true, nameIsPackage: false, node: package), .recordPackage)
     }
+
+    /// 上限超過だけを「上限を上げるまで再送させない」失敗にする（Issue #178）。ほかの失敗まで
+    /// `.cannotSynchronize` にすると、上限の解除の signal がそれらまで送り直させ、
+    /// 一時エラーは再送が止まって直らなくなる。
+    func testOnlyUploadLimitFailureIsHeldUntilLimitRaised() {
+        XCTAssertTrue(FileProviderWritePolicy.isHeldUntilUploadLimitRaised(
+            SyncError.fileTooLarge(path: "a.bin", size: 2)))
+        XCTAssertFalse(FileProviderWritePolicy.isHeldUntilUploadLimitRaised(
+            SyncError.fileChangedDuringUpload(path: "a.bin")))
+        XCTAssertFalse(FileProviderWritePolicy.isHeldUntilUploadLimitRaised(
+            SyncError.indexUpdateFailedAfterCommit("a.bin")))
+        XCTAssertFalse(FileProviderWritePolicy.isHeldUntilUploadLimitRaised(
+            SyncError.awsError(underlying: URLError(.timedOut))))
+        XCTAssertFalse(FileProviderWritePolicy.isHeldUntilUploadLimitRaised(CancellationError()))
+        XCTAssertFalse(FileProviderWritePolicy.isHeldUntilUploadLimitRaised(
+            NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError)))
+    }
 }

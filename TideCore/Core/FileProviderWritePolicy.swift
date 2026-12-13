@@ -407,4 +407,13 @@ public enum FileProviderWritePolicy {
         }
         return result
     }
+
+    /// 上限を上げるまで再送させない書込の失敗か（Issue #178）。設定のアップロード上限を超えた
+    /// ファイルは、待っても再送しても直らない。拡張はこれを `.cannotSynchronize` で返して
+    /// fileproviderd の再送を止め、アプリが上限を上げたときに `signalErrorResolved` で再開させる。
+    /// 移動のコピーの上限（5 GiB）は別のエラーで、設定を変えても直らないので含めない。
+    public static func isHeldUntilUploadLimitRaised(_ error: Error) -> Bool {
+        if case .fileTooLarge = error as? SyncError { return true }
+        return false
+    }
 }

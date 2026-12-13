@@ -12,11 +12,11 @@ struct ExtensionWriter: Sendable {
     let cache: ManifestGenerationCache
     let updater: ManifestUpdater
     let deviceId: String
-    /// 1 ファイルあたりのアップロード上限（`ConfigStore.uploadSizeLimitBytes`）。<=0 は無制限。
-    let uploadSizeLimitBytes: Int64
-    /// アップロード帯域制御（`ConfigStore.uploadBandwidthBytesPerSec`・PR #58 レビュー #7）。
-    /// アプリと同じく設定上限を尊重する。拡張はループを持たず短命なので、レートは
-    /// `ExtensionServices` 構築時（= 設定読込時）の値で固定する。<=0 は無制限。
+    /// アップロードの上限と帯域を読む（Issue #178）。**書込のたびに呼ぶ** — 拡張のプロセスは
+    /// 何日も生き続けるので、構築時の値で固定すると設定画面の変更が効かない。
+    let uploadSettings: @Sendable () -> UploadWriteSettings
+    /// アップロード帯域制御（PR #58 レビュー #7）。プロセス内の書込で 1 つを共有し、
+    /// レートは書込のたびに `uploadSettings` から反映する。<=0 は無制限。
     let uploadLimiter: RateLimiter
 
     enum ModifyOutcome {
@@ -798,9 +798,12 @@ struct ExtensionWriter: Sendable {
         let reader = try NoFollowFileReader(path: contentsURL.path)
         defer { reader.close() }
         let info = try reader.info()
-        guard PartPlan.isWithinUploadLimit(size: info.size, limitBytes: uploadSizeLimitBytes) else {
+        // 上限と帯域は書込のたびに読み直す（Issue #178）
+        let settings = uploadSettings()
+        guard PartPlan.isWithinUploadLimit(size: info.size, limitBytes: settings.sizeLimitBytes) else {
             throw SyncError.fileTooLarge(path: path, size: info.size)
         }
+        await settings.applyBandwidth(to: uploadLimiter)
         let key = "files/\(path)"
         let put: TideS3Client.PutObjectResult
         let sha256: String

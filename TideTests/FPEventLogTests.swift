@@ -366,10 +366,11 @@ final class FPEventLogTests: XCTestCase {
         }
     }
 
-    /// 再送されるか・数えるか（#148）。競合コピーだけが再送されない側。
+    /// 再送されるか・数えるか（#148）。
     func testNoticeDeliveryKinds() {
         XCTAssertFalse(FPEventNotice.conflictCopyCreated.isResentByDaemon)
-        XCTAssertTrue(FPEventNotice.fileTooLarge.isResentByDaemon)
+        // サイズ超過は拡張が `.cannotSynchronize` で返して再送を止める（#178）
+        XCTAssertFalse(FPEventNotice.fileTooLarge.isResentByDaemon)
         XCTAssertTrue(FPEventNotice.writeFailed.isResentByDaemon)
         // 種類を記録できなかったパッケージの除外も、fileproviderd が送り直す（#169）
         XCTAssertTrue(FPEventNotice.packageKindNotRecorded.isResentByDaemon)

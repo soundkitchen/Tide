@@ -390,6 +390,31 @@ enum FileProviderController {
     private static var signalCooldownTask: Task<Void, Never>?
     private static var signalPendingDuringCooldown = false
 
+    /// アップロード上限が上がったことを fileproviderd へ伝え、上限で拒否したファイルを送り直させる
+    /// （Issue #178）。拡張は上限超過を `.cannotSynchronize` で返して再送を止めているので、
+    /// `signalErrorResolved(.cannotSynchronize)` でその停止を解除する。拡張は書込のたびに上限を
+    /// 読み直すので、送り直しは新しい上限で判定される。
+    ///
+    /// 設定画面のスライダは 1GB 刻みで値を書くため、ドラッグ中の連続した呼び出しは最後の 1 回に
+    /// まとめる（1 秒待つ）。fire-and-forget・ドメインが有効でなければ何もしない。
+    static func signalUploadLimitRaised() {
+        uploadLimitSignalTask?.cancel()
+        uploadLimitSignalTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            uploadLimitSignalTask = nil
+            guard await domainStatus() == .enabled, let manager = NSFileProviderManager(for: domain) else { return }
+            do {
+                try await manager.signalErrorResolved(NSFileProviderError(.cannotSynchronize))
+                AppLogger.sync.notice("Signaled File Provider: upload size limit raised")
+            } catch {
+                AppLogger.sync.error("File Provider signalErrorResolved failed: \(String(describing: error), privacy: .private)")
+            }
+        }
+    }
+
+    private static var uploadLimitSignalTask: Task<Void, Never>?
+
     private static func performSignal() {
         Task {
             // 取得失敗（nil）・userDisabled も signal しない側に倒す（従来挙動の維持 — signal は

@@ -250,10 +250,11 @@ struct ExtensionServices: Sendable {
         // 作り直し、見限った古いインスタンスが処理中の書込を抱えたまま新しいインスタンスと同居する
         // ことがある。インスタンスごとにサービスを作ると、index の更新をまとめる仕組み
         // （`IndexUpdateCoalescer`）・キャッシュ・レジストリ（同じ JSON）が別物になり、互いに
-        // index.json を奪い合って index が古いまま残った（2026-10-31 実機）。サービスを 3 段
-        // （状態 / 接続 / 書き手）に分け、変わった値の段とその下の段だけを作り直す
+        // index.json を奪い合って index が古いまま残った（2026-10-31 実機）。サービスを 2 段
+        // （状態 / 接続）に分け、変わった値の段とその下の段だけを作り直す
         // （`FileProviderServiceSharing`）。値はここで 1 度だけ読み、キーと構築の両方に使う
-        // （読み直すと、キーが作った値を表さなくなる・PR #157 レビュー指摘 3）。
+        // （読み直すと、キーが作った値を表さなくなる・PR #157 レビュー指摘 3）。アップロードの
+        // 上限・帯域はキーに入れず、書き手が書込のたびに読む（Issue #178）。
         let deviceId = config.deviceId
         let key = FileProviderServiceSharing.Key(
             state: .init(
@@ -261,10 +262,7 @@ struct ExtensionServices: Sendable {
                 domainEpoch: config.fileProviderDomainEpoch, bucket: bucket),
             connection: .init(
                 region: region, deviceId: deviceId,
-                credentialsDigest: FileProviderServiceSharing.credentialsDigest(credentials)),
-            writer: .init(
-                uploadSizeLimitBytes: config.uploadSizeLimitBytes,
-                uploadBandwidthBytesPerSec: config.uploadBandwidthBytesPerSec))
+                credentialsDigest: FileProviderServiceSharing.credentialsDigest(credentials)))
 
         sharedLock.lock()
         defer { sharedLock.unlock() }
@@ -290,27 +288,14 @@ struct ExtensionServices: Sendable {
             }
             connection = built
         }
-        let writer: ExtensionWriter
-        if reuseState, plan.reuseWriter, let cached = shared?.connected?.writer {
-            writer = cached
-        } else {
-            writer = ExtensionWriter(
-                s3: connection.s3,
-                cache: connection.cache,
-                updater: connection.updater,
-                deviceId: deviceId,
-                uploadSizeLimitBytes: key.writer.uploadSizeLimitBytes,
-                uploadLimiter: RateLimiter(ratePerSec: Double(key.writer.uploadBandwidthBytesPerSec))
-            )
-        }
         let reuseConnection = reuseState && plan.reuseConnection
-        let reuseWriter = reuseState && plan.reuseWriter
-        AppLogger.fileProvider.notice("Extension: shared services in this process: state=\(reuseState ? "reused" : "built", privacy: .public) connection=\(reuseConnection ? "reused" : "built", privacy: .public) writer=\(reuseWriter ? "reused" : "built", privacy: .public)")
+        AppLogger.fileProvider.notice("Extension: shared services in this process: state=\(reuseState ? "reused" : "built", privacy: .public) connection=\(reuseConnection ? "reused" : "built", privacy: .public)")
         shared = SharedEntry(
             stateKey: key.state, state: state,
-            connected: SharedConnected(key: key, connection: connection, writer: writer))
+            connected: SharedConnected(key: key, connection: connection))
         return ExtensionServices(
-            s3: connection.s3, cache: connection.cache, writer: writer, ignore: connection.ignore,
+            s3: connection.s3, cache: connection.cache, writer: connection.writer,
+            ignore: connection.ignore,
             virtualDirs: state.virtualDirs,
             exclusionCleanups: state.exclusionCleanups,
             dirCleanupFreezes: state.dirCleanupFreezes,
@@ -341,20 +326,20 @@ struct ExtensionServices: Sendable {
         let signalWorkingSet: @Sendable () -> Void
     }
 
-    /// 段 ②: S3 への接続。認証情報・deviceId・リージョンが変わったときだけ作り直す。
+    /// 段 ②: S3 への接続と書き手。認証情報・deviceId・リージョンが変わったときだけ作り直す。
+    /// 書き手はアップロードの上限・帯域を書込のたびに読むので、設定の変更では作り直さない
+    /// （Issue #178）。帯域のリミッタは書き手が持つ 1 つをプロセスの書込で共有する。
     private struct SharedConnection: Sendable {
         let s3: TideS3Client
         let cache: ManifestGenerationCache
-        /// 書込の `ManifestUpdater`。中の `IndexUpdateCoalescer` を書き手の作り直しを跨いで共有する。
-        let updater: ManifestUpdater
         let ignore: ManifestIgnoreCache
+        let writer: ExtensionWriter
     }
 
-    /// 段 ② と ③（認証情報を持つ段）。設定が欠けたときはこれだけを外す（PR #157 レビュー指摘 5）。
+    /// 段 ②（認証情報を持つ段）。設定が欠けたときはこれだけを外す（PR #157 レビュー指摘 5）。
     private struct SharedConnected: Sendable {
         let key: FileProviderServiceSharing.Key
         let connection: SharedConnection
-        let writer: ExtensionWriter
     }
 
     private struct SharedEntry: Sendable {
@@ -513,6 +498,18 @@ struct ExtensionServices: Sendable {
             guard result != nil else { return nil }
             return .init(sha256: HashCalculator.hex(hasher.finalize()), prefix: prefix)
         }
-        return SharedConnection(s3: s3, cache: cache, updater: updater, ignore: ignore)
+        // 上限・帯域は書込のたびに共有の設定から読む（Issue #178）。ConfigStore は 1 つを使い回す
+        // （group suite の UserDefaults はアプリの書込をプロセスを跨いで反映する）。
+        let config = ConfigStore()
+        let writer = ExtensionWriter(
+            s3: s3,
+            cache: cache,
+            updater: updater,
+            deviceId: deviceId,
+            uploadSettings: { UploadWriteSettings.current(config) },
+            uploadLimiter: RateLimiter(
+                ratePerSec: Double(UploadWriteSettings.current(config).bandwidthBytesPerSec))
+        )
+        return SharedConnection(s3: s3, cache: cache, ignore: ignore, writer: writer)
     }
 }
