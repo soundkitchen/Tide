@@ -8,11 +8,13 @@ import Foundation
 ///   新着を読む（Issue #148）。通知を取りこぼしたときの保険として、間隔をあけた定期の確認も残す。
 ///   読むのは前回読んだ位置から先の新着だけ（`FPEventLog.readNew`）。
 /// - どこまで通知したかの位置（カーソル）は種類で 2 本に分ける（PR #149 レビュー指摘 2）:
-///   - fileproviderd が再送する種類（作成時の除外・サイズ超過・書込の失敗）: 起動した時点から。起動前の
+///   - fileproviderd が再送する種類（作成時の除外・書込の失敗）: 起動した時点から。起動前の
 ///     分は通知しない（起動直後にまとめて出さない・ユーザ確定）。止まっていた間の分も、再送されたときに知らせる。
-///   - 再送されない種類（改名の除外・競合コピー・種類を記録できなかったが受理した書込〈#175〉）: 位置を `ConfigStore.fpNoticeCursor` に保存し、
+///   - 再送されない種類（改名の除外・競合コピー・種類を記録できなかったが受理した書込〈#175〉・サイズ超過〈#178〉）: 位置を `ConfigStore.fpNoticeCursor` に保存し、
 ///     アプリが止まっていた間の分も次の起動で知らせる（再送されないので、ここで逃すと二度と出ない）。
 ///     保存が無いとき（初回・factoryReset 後）は起動時刻から始める。
+/// - サイズ超過（#178）は再送されない種類だが、ファイルが変わるたびに送り直されて記録が増えるので、
+///   保存した位置から読みつつ、同じアイテムを 1 回にまとめる（成功の記録・上限を上げたときに外す）。
 /// - 再送される種類は、同じアイテムを起動中に 1 回だけ通知する。記録はメモリだけに持つ
 ///   （2026-10-28 ユーザ確定）ので、アプリを再起動すると、再送されたものをもう一度知らせる。
 ///   記録が上限（`maxNotifiedKeys`）に達したら空にする（常駐中に際限なく増やさない・指摘 7）。
@@ -50,7 +52,7 @@ final class FPEventNoticeWatcher {
 
     /// 確認をまたいで持つ記録（メモリだけ）。
     struct State: Equatable {
-        /// 再送される種類のうち、通知済みのもの（`"<種類>:<表示パス>"`）。
+        /// まとめる種類（`FPEventNotice.isNotifiedOncePerItem`）のうち、通知済みのもの（`"<種類>:<表示パス>"`）。
         var notified: Set<String> = []
         /// 書込の失敗が続いている回数（表示パス → 回数）。成功の記録で消す。
         var failureCounts: [String: Int] = [:]
@@ -125,6 +127,17 @@ final class FPEventNoticeWatcher {
         }
     }
 
+    /// 上限を上げたとき、サイズ超過の通知済みを外す（#178・PR #179 レビュー指摘 2）。上げても
+    /// まだ超えているファイルは、送り直しで拒否されたときにもう一度知らせる。
+    func forgetFileTooLargeNotices() {
+        Self.forgetFileTooLargeNotices(in: &state)
+    }
+
+    nonisolated static func forgetFileTooLargeNotices(in state: inout State) {
+        let prefix = "\(FPEventNotice.fileTooLarge.rawValue):"
+        state.notified = state.notified.filter { !$0.hasPrefix(prefix) }
+    }
+
     func stop() {
         pollTask?.cancel()
         pollTask = nil
@@ -183,7 +196,7 @@ final class FPEventNoticeWatcher {
             next.sinceLaunch = max(next.sinceLaunch, record.timestamp)
             next.saved = max(next.saved, record.timestamp)
             if successEventTypes.contains(record.eventType), let path = record.path {
-                // 成功したら、そのパスの「再送される失敗」の通知済みも外す（上限を上げて一度上がったあとに、
+                // 成功したら、そのパスの「まとめる種類」の通知済みも外す（上限を上げて一度上がったあとに、
                 // 同じ起動中にまた上限を超えたら知らせる・PR #160 レビュー指摘 5）。種類を記録できなかった
                 // パッケージも、空きを作って一度上がったあとにまた保存に失敗したら知らせる（PR #174 レビュー指摘 1）
                 state.failureCounts[path] = nil
@@ -205,10 +218,12 @@ final class FPEventNoticeWatcher {
             }
             if notice.isResentByDaemon {
                 guard record.timestamp > cursors.sinceLaunch else { continue }
-                if state.notified.count >= maxNotifiedKeys { state.notified.removeAll() }
-                guard state.notified.insert("\(notice.rawValue):\(subject)").inserted else { continue }
             } else {
                 guard record.timestamp > cursors.saved else { continue }
+            }
+            if notice.isNotifiedOncePerItem {
+                if state.notified.count >= maxNotifiedKeys { state.notified.removeAll() }
+                guard state.notified.insert("\(notice.rawValue):\(subject)").inserted else { continue }
             }
             events.append(event(for: notice, subject: subject, record: record))
         }

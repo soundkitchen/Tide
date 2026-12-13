@@ -60,4 +60,11 @@ public enum PartPlan {
     public static func isWithinUploadLimit(size: Int64, limitBytes: Int64) -> Bool {
         limitBytes <= 0 || size <= limitBytes
     }
+
+    /// アップロード上限が上がったか（Issue #178）。上がったときだけ、上限で拒否したファイルの
+    /// 再送をシステムに頼む。`≤ 0` は無制限 = 無制限からの変更は上がったことにならない。
+    public static func isUploadLimitRaised(from oldLimitBytes: Int64, to newLimitBytes: Int64) -> Bool {
+        guard oldLimitBytes > 0 else { return false }
+        return newLimitBytes <= 0 || newLimitBytes > oldLimitBytes
+    }
 }

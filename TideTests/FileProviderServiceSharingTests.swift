@@ -12,24 +12,18 @@ final class FileProviderServiceSharingTests: XCTestCase {
         bucket: String = "dev-tide",
         region: String = "ap-northeast-1",
         deviceId: String = "device-1",
-        credentials: AWSCredentials = AWSCredentials(accessKeyId: "AKIA1", secretAccessKey: "secret-1"),
-        uploadSizeLimitBytes: Int64 = 0,
-        uploadBandwidthBytesPerSec: Int64 = 0
+        credentials: AWSCredentials = AWSCredentials(accessKeyId: "AKIA1", secretAccessKey: "secret-1")
     ) -> Sharing.Key {
         Sharing.Key(
             state: .init(domainIdentifier: domainIdentifier, domainEpoch: domainEpoch, bucket: bucket),
             connection: .init(
                 region: region, deviceId: deviceId,
-                credentialsDigest: Sharing.credentialsDigest(credentials)),
-            writer: .init(
-                uploadSizeLimitBytes: uploadSizeLimitBytes,
-                uploadBandwidthBytesPerSec: uploadBandwidthBytesPerSec))
+                credentialsDigest: Sharing.credentialsDigest(credentials)))
     }
 
-    private let reuseAll = Sharing.Plan(reuseState: true, reuseConnection: true, reuseWriter: true)
-    private let rebuildWriter = Sharing.Plan(reuseState: true, reuseConnection: true, reuseWriter: false)
-    private let rebuildConnection = Sharing.Plan(reuseState: true, reuseConnection: false, reuseWriter: false)
-    private let rebuildAll = Sharing.Plan(reuseState: false, reuseConnection: false, reuseWriter: false)
+    private let reuseAll = Sharing.Plan(reuseState: true, reuseConnection: true)
+    private let rebuildConnection = Sharing.Plan(reuseState: true, reuseConnection: false)
+    private let rebuildAll = Sharing.Plan(reuseState: false, reuseConnection: false)
 
     func testFirstInstanceBuildsEverything() {
         XCTAssertEqual(Sharing.plan(cached: nil, new: key()), rebuildAll)
@@ -39,15 +33,10 @@ final class FileProviderServiceSharingTests: XCTestCase {
         XCTAssertEqual(Sharing.plan(cached: key(), new: key()), reuseAll)
     }
 
-    /// 帯域・上限の変更（設定画面のふつうの操作）では、コアレッサとレジストリを作り直さない。
-    func testWriterSettingsRebuildOnlyWriter() {
-        XCTAssertEqual(Sharing.plan(cached: key(), new: key(uploadBandwidthBytesPerSec: 1_000_000)), rebuildWriter)
-        XCTAssertEqual(Sharing.plan(cached: key(), new: key(uploadSizeLimitBytes: 5_000_000)), rebuildWriter)
-    }
-
-    /// 認証情報・deviceId・リージョンの変更では接続（S3 クライアント・キャッシュ・コアレッサ）を
-    /// 作り直すが、レジストリは使い回す。
-    func testConnectionValuesRebuildConnectionAndWriterButKeepState() {
+    /// 認証情報・deviceId・リージョンの変更では接続（S3 クライアント・キャッシュ・コアレッサ・
+    /// 書き手）を作り直すが、レジストリは使い回す。アップロードの上限・帯域はキーに無い
+    /// （書き手が書込のたびに読む・Issue #178 = `UploadWriteSettingsTests`）。
+    func testConnectionValuesRebuildConnectionButKeepState() {
         XCTAssertEqual(Sharing.plan(cached: key(), new: key(deviceId: "device-2")), rebuildConnection)
         XCTAssertEqual(Sharing.plan(cached: key(), new: key(region: "us-east-1")), rebuildConnection)
         XCTAssertEqual(

@@ -79,7 +79,7 @@ Tide/（リポジトリルート）
 │   │   ├── FileProviderEnumerationPaging.swift  FP 列挙のページ / バッチ分割（推奨サイズ × 10・#131）
 │   │   ├── MaterializedBadge.swift    実体化連動バッジ判定（#65）
 │   │   ├── FileProviderWritePolicy.swift  FP 書込のパス合成 / 検証 (M5 Phase 5)
-│   │   ├── FileProviderServiceSharing.swift  FP 拡張サービスのプロセス内共有の段判定（状態 / 接続 / 書き手・#151）
+│   │   ├── FileProviderServiceSharing.swift  FP 拡張サービスのプロセス内共有の段判定（状態 / 接続・#151。アップロード上限・帯域はキーに入れず書込のたびに読む・#178）
 │   │   ├── PackageClassifier.swift    パッケージの判定（その Mac の型情報 = UTType・#140）
 │   │   ├── PackageKindOverrides.swift システムと判定が食い違ったパスの記録（#163）
 │   │   ├── PackageScanner.swift       パッケージの中身の走査と丸ごと除外の判定（#140）
@@ -100,6 +100,7 @@ Tide/（リポジトリルート）
 │   │   ├── ManifestGenerationCache/Log.swift  拡張の世代キャッシュ / 追記ログ (M5)
 │   │   ├── ManifestIgnoreCache.swift  FP createItem 用 .syncignore 取得（versionId 固定 + sha 検証）
 │   │   ├── MultipartUploader.swift / PartPlan.swift  マルチパート（自前ラッパ）(M3)
+│   │   ├── UploadWriteSettings.swift  FP 拡張が書込のたびに読み直すアップロード上限・帯域（#178）
 │   │   ├── S3RestoreService.swift     S3 内復元（fpOnly の Version History）(Track B-2)
 │   │   ├── ObjectVersionHistory.swift バージョン一覧 / 削除済み列挙 (M4)
 │   │   ├── PersistedPathSet.swift     拡張の永続パス集合（バッジ報告済み / 仮想フォルダ / 後始末予約）
@@ -132,7 +133,7 @@ Tide/（リポジトリルート）
 │   │   └── AboutWindow.swift / UIHelpers.swift
 │   ├── Core/
 │   │   ├── RemoteChangeSignaler.swift リモート変化検知（index HEAD ETag → FP signal）【現行の駆動】
-│   │   ├── FileProviderController.swift  FP ドメイン登録 / 解除・signal 配線・status 観測
+│   │   ├── FileProviderController.swift  FP ドメイン登録 / 解除・signal 配線・status 観測・上限超過の送り直し（#178）
 │   │   ├── NotificationPolicy.swift   通知発火判定（純粋関数・7 事象のみ）(M4 + #103 + #147 + #175)
 │   │   ├── FPEventNoticeWatcher.swift FP 拡張イベントログの新着 → OS 通知（fpOnly・#147 / #148）
 │   │   ├── DiagnosticsExporter.swift / SettingsTransfer.swift
@@ -202,6 +203,9 @@ FPEventLog / signal）と、FPEventLog の追記を知らせる Darwin 通知だ
 - FP ドメインの登録 / 解除（Disable/Enable = ドメイン作り直し。**必ずチョークポイント
   `removeAllDomainsInvalidatingRegistries` 経由** = #104 の epoch リセット）・`signalEnumerator` 配線・
   `domainStatus()`（enabled / userDisabled / notRegistered）の観測（#103 の拡張 OFF 検出）。
+- 上限超過で止めたアップロードの送り直し（`resumeUploadsHeldByLimit` = `signalErrorResolved(.cannotSynchronize)`・#178）:
+  上限を上げたとき（設定画面・設定の取り込み → `AppEnvironment.uploadLimitRaised`）・起動時・ドメインが有効に戻ったとき
+  （#103 の復帰エッジ）の 3 つの契機で送る。拡張は上限超過を `.cannotSynchronize` で返して再送を止めている。
 
 ### FileProviderExtension（拡張のコールバック本体）
 
@@ -341,6 +345,7 @@ struct HashCalculator {
     │       ├─ Keychain から資格情報 → TideS3Client 構築
     │       ├─ FP ドメイン status 観測（#103 の OFF 検出）+ stale 通知掃除
     │       ├─ RemoteChangeSignaler.start()（ベースライン確立 + 初回 signal）
+    │       ├─ FileProviderController.resumeUploadsHeldByLimit（signalErrorResolved(.cannotSynchronize) = 上限超過で止めたアップロードを今の上限で送り直させる・#178）
     │       ├─ FPEventNoticeWatcher.start()（FPEventLog の印 → 未バックアップ・競合コピー・サイズ超過・書込の失敗が続く・種類を記録できなかったパッケージの Finder での見え方のずれ〈#175〉の OS 通知・#147 / #148。拡張の追記の Darwin 通知を受けて `readNew` で新着だけを読む〈保険で 60 秒ごとに確認〉。ログ URL が取れなければ起動しない）
     │       └─ TLS ポリシー自己修復を detached で冪等適用
     │       ※ DB / syncRoot / bookmark には一切触れない（SyncEngine は構築されない）

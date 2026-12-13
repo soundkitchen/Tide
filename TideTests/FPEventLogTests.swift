@@ -366,16 +366,21 @@ final class FPEventLogTests: XCTestCase {
         }
     }
 
-    /// 再送されるか・数えるか（#148）。競合コピーだけが再送されない側。
+    /// 再送されるか・数えるか（#148）。
     func testNoticeDeliveryKinds() {
         XCTAssertFalse(FPEventNotice.conflictCopyCreated.isResentByDaemon)
-        XCTAssertTrue(FPEventNotice.fileTooLarge.isResentByDaemon)
+        // サイズ超過は拡張が `.cannotSynchronize` で返して再送を止める（#178）
+        XCTAssertFalse(FPEventNotice.fileTooLarge.isResentByDaemon)
         XCTAssertTrue(FPEventNotice.writeFailed.isResentByDaemon)
         // 種類を記録できなかったパッケージの除外も、fileproviderd が送り直す（#169）
         XCTAssertTrue(FPEventNotice.packageKindNotRecorded.isResentByDaemon)
         // 種類を記録できなかったが受理した書込は、成功として終わるので再送されない（#175）
         XCTAssertFalse(FPEventNotice.packageKindNotRecordedSynced.isResentByDaemon)
         XCTAssertEqual(FPEventNotice.allCases.filter(\.isCountedFailure), [.writeFailed])
+        // まとめる種類 = 再送される種類 + サイズ超過（変わるたびに送り直される・PR #179 レビュー指摘 2）
+        XCTAssertEqual(
+            Set(FPEventNotice.allCases.filter(\.isNotifiedOncePerItem)),
+            Set(FPEventNotice.allCases.filter(\.isResentByDaemon) + [.fileTooLarge]))
     }
 
     /// 書込の失敗の印（#148）: 一過性（ネットワーク・並行書込の衝突）とキャンセルには付けない。

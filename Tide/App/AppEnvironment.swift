@@ -308,11 +308,18 @@ final class AppEnvironment {
                     }
                 } else {
                     notifications.removeDelivered(for: .fileProviderDisabled)
+                    // 無効の間に上限を上げていたら、その signal は送れていない（#178・PR #179
+                    // レビュー指摘 1）。有効に戻ったところで、上限超過で止めた分を送り直させる。
+                    FileProviderController.resumeUploadsHeldByLimit(reason: "domain re-enabled")
                 }
             }
         )
         self.signaler = signaler
         signaler.start()
+        // 上限超過で止めたアップロードを送り直させる（#178・PR #179 レビュー指摘 1）: 上限を上げた
+        // 直後に終了した・signal を送る前に落ちた分を、起動のたびに拾う（今の上限でまだ超えていれば
+        // もう一度拒否されるだけ）。
+        FileProviderController.resumeUploadsHeldByLimit(reason: "launch")
 
         // 同期できない名前・symlink・同期しない名前への改名を OS 通知で知らせる（Issue #147）。
         // 拡張が FPEventLog に印を付けたイベントの新着を拾う。通知は fire-and-forget（post は
@@ -334,6 +341,13 @@ final class AppEnvironment {
         AppLogger.ui.info("Launched in FP-only mode (RemoteChangeSignaler active)")
 
         Self.enforceTLSBucketPolicyDetached(s3: s3)
+    }
+
+    /// アップロード上限が上がったとき（設定画面・設定の取り込み）に呼ぶ（Issue #178）。サイズ超過の
+    /// 通知済みを外し（上げてもまだ超えていればもう一度知らせる）、上限超過で止めた分を送り直させる。
+    func uploadLimitRaised() {
+        fpNoticeWatcher?.forgetFileTooLargeNotices()
+        FileProviderController.resumeUploadsHeldByLimit(reason: "upload size limit raised")
     }
 
     /// fpOnly 稼働中の「S3 内復元」サービス（M5 Track B-2）。folderSync（engine 稼働）では

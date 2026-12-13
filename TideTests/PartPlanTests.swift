@@ -59,4 +59,15 @@ final class PartPlanTests: XCTestCase {
         XCTAssertTrue(PartPlan.isWithinUploadLimit(size: 100, limitBytes: 100))  // 境界 OK
         XCTAssertFalse(PartPlan.isWithinUploadLimit(size: 101, limitBytes: 100)) // 超過
     }
+
+    /// 上限が上がったときだけ、上限で拒否したファイルの再送を頼む（Issue #178）。
+    func testUploadLimitRaised() {
+        let gib: Int64 = 1024 * 1024 * 1024
+        XCTAssertTrue(PartPlan.isUploadLimitRaised(from: gib, to: 2 * gib))   // 上げた
+        XCTAssertTrue(PartPlan.isUploadLimitRaised(from: gib, to: -1))        // 無制限へ
+        XCTAssertFalse(PartPlan.isUploadLimitRaised(from: 2 * gib, to: gib))  // 下げた
+        XCTAssertFalse(PartPlan.isUploadLimitRaised(from: gib, to: gib))      // 変わらない
+        XCTAssertFalse(PartPlan.isUploadLimitRaised(from: -1, to: gib))       // 無制限から = 下げた
+        XCTAssertFalse(PartPlan.isUploadLimitRaised(from: -1, to: -1))        // 無制限のまま
+    }
 }
