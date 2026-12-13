@@ -79,7 +79,7 @@ Tide/（リポジトリルート）
 │   │   ├── FileProviderEnumerationPaging.swift  FP 列挙のページ / バッチ分割（推奨サイズ × 10・#131）
 │   │   ├── MaterializedBadge.swift    実体化連動バッジ判定（#65）
 │   │   ├── FileProviderWritePolicy.swift  FP 書込のパス合成 / 検証 (M5 Phase 5)
-│   │   ├── FileProviderServiceSharing.swift  FP 拡張サービスのプロセス内共有の段判定（状態 / 接続 / 書き手・#151）
+│   │   ├── FileProviderServiceSharing.swift  FP 拡張サービスのプロセス内共有の段判定（状態 / 接続・#151。アップロード上限・帯域はキーに入れず書込のたびに読む・#178）
 │   │   ├── PackageClassifier.swift    パッケージの判定（その Mac の型情報 = UTType・#140）
 │   │   ├── PackageKindOverrides.swift システムと判定が食い違ったパスの記録（#163）
 │   │   ├── PackageScanner.swift       パッケージの中身の走査と丸ごと除外の判定（#140）
@@ -100,6 +100,7 @@ Tide/（リポジトリルート）
 │   │   ├── ManifestGenerationCache/Log.swift  拡張の世代キャッシュ / 追記ログ (M5)
 │   │   ├── ManifestIgnoreCache.swift  FP createItem 用 .syncignore 取得（versionId 固定 + sha 検証）
 │   │   ├── MultipartUploader.swift / PartPlan.swift  マルチパート（自前ラッパ）(M3)
+│   │   ├── UploadWriteSettings.swift  FP 拡張が書込のたびに読み直すアップロード上限・帯域（#178）
 │   │   ├── S3RestoreService.swift     S3 内復元（fpOnly の Version History）(Track B-2)
 │   │   ├── ObjectVersionHistory.swift バージョン一覧 / 削除済み列挙 (M4)
 │   │   ├── PersistedPathSet.swift     拡張の永続パス集合（バッジ報告済み / 仮想フォルダ / 後始末予約）
